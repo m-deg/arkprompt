@@ -65,7 +65,8 @@ try {
         if (!openStore().removeMember(name)) throw new Error(`No coworker named ${name}.`);
         console.log(`${name} no longer has access.`);
     } else if (command === "serve") serve();
-    else console.log(HELP);
+    else if (command === undefined || command === "help" || command === "--help") console.log(HELP);
+    else throw new Error(`That command is unknown or incomplete.\n\n${HELP}`);
 } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

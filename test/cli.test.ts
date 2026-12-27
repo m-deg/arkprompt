@@ -40,3 +40,8 @@ test("serves a proxy through a socket file, with HTTPS-only cookies", async () =
         await once(child, "exit");
     }
 });
+
+test("an unknown or incomplete command fails instead of looking like it worked", () => {
+    assert.throws(() => execFileSync(process.execPath, [cli, "tokens", "Olive"], { cwd: folder, stdio: "pipe" }), /unknown/);
+    assert.throws(() => execFileSync(process.execPath, [cli, "invite"], { cwd: folder, stdio: "pipe" }), /unknown/);
+});
