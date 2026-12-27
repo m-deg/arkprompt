@@ -13,8 +13,8 @@ type Handler = (member: Member, request: Request) => unknown;
 export function createApp(store: Store, workflow: Workflow): Express {
     const app = express();
     app.disable("x-powered-by");
-    // An HTTPS proxy on this computer says how the visitor connected, so their cookie can be HTTPS-only.
-    app.set("trust proxy", "loopback");
+    // Only programs on this computer can connect, so the HTTPS proxy among them can say how the visitor connected.
+    app.set("trust proxy", true);
     app.use((_request, response, next) => {
         response.set({
             "Content-Security-Policy": CONTENT_POLICY, "X-Content-Type-Options": "nosniff",

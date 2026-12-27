@@ -21,6 +21,8 @@ export class Workflow {
     private readonly agents: Agents;
     private readonly maxParallelRuns: number;
     private readonly busySessions = new Set<number>();
+    private readonly startedChecks = new Set<number>();
+    private activeChecks = 0;
     private readonly pending = new Set<Promise<void>>();
 
     public constructor(store: Store, agents: Agents, maxParallelRuns: number) {
@@ -37,7 +39,7 @@ export class Workflow {
                 this.store.move(id, "running", "failed");
             });
         }
-        for (const id of this.store.idsWithStatus("checking")) this.startCheck(id);
+        this.startChecks();
         this.startRuns();
     }
 
@@ -90,7 +92,7 @@ export class Workflow {
             }
             return this.store.addPrompt(session.id, member.id, text);
         });
-        this.startCheck(id);
+        this.startChecks();
         return this.visiblePrompt(member, id);
     }
 
@@ -103,7 +105,7 @@ export class Workflow {
             this.require(this.store.move(prompt.id, "changes_requested", "checking"));
             this.store.addRevision(prompt.id, prompt.revisions.length + 1, text, member.id);
         });
-        this.startCheck(promptId);
+        this.startChecks();
         return this.visiblePrompt(member, promptId);
     }
 
@@ -170,8 +172,19 @@ export class Workflow {
         return value;
     }
 
-    private startCheck(promptId: number): void {
-        this.track(this.check(promptId));
+    /** Checks start before anyone approves them, so they are limited like runs. */
+    private startChecks(): void {
+        for (const id of this.store.idsWithStatus("checking")) {
+            if (this.activeChecks >= this.maxParallelRuns) return;
+            if (this.startedChecks.has(id)) continue;
+            this.startedChecks.add(id);
+            this.activeChecks += 1;
+            // A check whose result could not be saved stays started, so it is not repeated until a restart.
+            this.track(this.check(id).then(() => { this.startedChecks.delete(id); }).finally(() => {
+                this.activeChecks -= 1;
+                this.startChecks();
+            }));
+        }
     }
 
     private async check(promptId: number): Promise<void> {

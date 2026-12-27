@@ -9,8 +9,12 @@ class FakeAgents implements Agents {
     public checkResult: CheckResult | Error = { verdict: "clear", text: "Looks fine." };
     public runResult: RunResult = { ok: true, output: "done" };
     public gate: Promise<void> = Promise.resolve();
+    public checkGate: Promise<void> = Promise.resolve();
+    public checks = 0;
 
     public async check(): Promise<CheckResult> {
+        this.checks += 1;
+        await this.checkGate;
         if (this.checkResult instanceof Error) throw this.checkResult;
         return this.checkResult;
     }
@@ -186,4 +190,27 @@ test("text a reviewer cannot see is refused, while other languages and emoji are
     await flow.idle();
     assert.throws(() => flow.approve(owner, prompt.id, 1, "ok\u2066"), status(400));
     assert.equal(flow.listPrompts(owner, session.id)[0].status, "in_review");
+});
+
+test("checks are limited too, since anyone can start them", async () => {
+    const { flow, agents, author } = setup(2);
+    let open = (): void => undefined;
+    agents.checkGate = new Promise(resolve => { open = resolve; });
+    const sessions = [1, 2, 3, 4].map(number => flow.createSession(author, `Task ${number}`).id);
+    for (const id of sessions) flow.submit(author, id, "Do it");
+    assert.equal(agents.checks, 2);
+    open();
+    await flow.idle();
+    assert.equal(agents.checks, 4);
+    assert.ok(sessions.every(id => flow.listPrompts(author, id)[0].status === "in_review"));
+});
+
+test("a check that cannot be saved is not repeated in a loop", async t => {
+    const { flow, agents, store, author } = setup(1);
+    t.mock.method(console, "error", () => undefined);
+    const session = flow.createSession(author, "Task");
+    t.mock.method(store, "addCheck", () => { throw new Error("disk full"); });
+    flow.submit(author, session.id, "Do it");
+    await flow.idle();
+    assert.equal(agents.checks, 1);
 });

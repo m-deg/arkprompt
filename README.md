@@ -22,12 +22,14 @@ You need Node.js 22.18 or newer and an agent command. The default is Claude Code
 git clone https://github.com/m-deg/arkprompt && cd arkprompt && npm ci
 node src/cli.ts init "Your name"       # prints your access token once
 node src/cli.ts invite "Coworker"      # add "reviewer" to let them approve other people's prompts
+node src/cli.ts token "Coworker"       # replaces a lost access token
 export ANTHROPIC_API_KEY=...
 node src/cli.ts serve                  # http://127.0.0.1:4600
 ```
 
 ArkPrompt only listens on your own computer. To let coworkers in, put it behind a private network or an HTTPS proxy
-that you trust. Do not expose the port directly.
+that you trust. Do not expose the port directly. A proxy can also serve it from a folder such as `/arkprompt/`, as long as
+it removes the folder from the address and limits cookies to it (in Nginx, `proxy_cookie_path / /arkprompt/`).
 
 ## Settings
 
@@ -40,8 +42,9 @@ that you trust. Do not expose the port directly.
 | `startCommand`, `resumeCommand` | Commands for a session's first and later prompts. The prompt arrives on standard input and `{session}` becomes the conversation ID |
 | `checkCommand` | The checking agent. It must answer with `{"verdict":"clear" or "concern","text":"..."}` |
 | `passEnv` | The environment variables agents receive besides `PATH`, `HOME` and `LANG` |
-| `timeoutMinutes`, `maxParallelRuns` | Limits for each run and for runs at the same time |
+| `timeoutMinutes`, `maxParallelRuns` | Limits for each run, and for runs and for checks at the same time |
 | `port`, `database` | Where the app listens and keeps its data |
+| `socket` | A socket file to listen on instead of the port, for a proxy on the same computer |
 
 Your provider's terms decide which accounts may run other people's prompts. An API key is the safe choice for a team.
 

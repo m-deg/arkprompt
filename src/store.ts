@@ -67,6 +67,13 @@ export class Store {
         return token;
     }
 
+    /** Replaces a lost or exposed token. The old one stops working at once. */
+    public replaceToken(name: string): string | null {
+        const token = randomBytes(24).toString("base64url");
+        const changed = this.change("UPDATE members SET token_hash = ? WHERE name = ? AND active = 1", hash(token), name);
+        return changed ? token : null;
+    }
+
     public removeMember(name: string): boolean {
         return this.change("UPDATE members SET active = 0 WHERE name = ? AND role <> 'owner'", name) === 1;
     }

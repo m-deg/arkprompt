@@ -14,7 +14,7 @@ async function api(path, data, signal) {
     }
     let response;
     try {
-        response = await fetch("/api" + path, options);
+        response = await fetch("api" + path, options);
     } catch (error) {
         if (error.name === "AbortError") throw error;
         throw new Error("Offline. Check your connection and try again.");

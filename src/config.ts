@@ -3,6 +3,8 @@ import { dirname, resolve } from "node:path";
 
 export interface Config {
     port: number;
+    /** A socket file to listen on instead of the port, for a proxy on this computer. */
+    socket: string | null;
     database: string;
     /** The folder agents work in. */
     workdir: string;
@@ -22,6 +24,7 @@ export const CONFIG_FILE = "arkprompt.config.json";
 
 export const DEFAULT_CONFIG: Config = {
     port: 4600,
+    socket: null,
     database: "arkprompt.db",
     workdir: "workspace",
     agentHome: "agent-home",
@@ -48,12 +51,14 @@ export function loadConfig(path: string): Config {
     const commands = [config.startCommand, config.resumeCommand, config.checkCommand];
     const valid =
         isCount(config.port) && config.port < 65536 && isCount(config.timeoutMinutes) && isCount(config.maxParallelRuns)
+        && (config.socket === null || isText(config.socket))
         && [config.database, config.workdir, config.agentHome].every(isText)
         && commands.every(command => isTextList(command) && isText(command[0])) && isTextList(config.passEnv);
     if (!valid) throw new Error(`${path} has a missing or invalid setting. Compare it with the README.`);
     const folder = dirname(resolve(path));
     return {
         ...config,
+        socket: config.socket === null ? null : resolve(folder, config.socket),
         database: resolve(folder, config.database),
         workdir: resolve(folder, config.workdir),
         agentHome: resolve(folder, config.agentHome),

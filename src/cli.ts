@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { CommandAgents } from "./agents.ts";
 import { CONFIG_FILE, DEFAULT_CONFIG, loadConfig } from "./config.ts";
 import { createApp } from "./server.ts";
@@ -10,6 +11,7 @@ const HELP = `ArkPrompt: prompt together, review before it runs.
 
   arkprompt init <your name>              set up this folder and print your access token
   arkprompt invite <name> [reviewer]      add a coworker and print their access token
+  arkprompt token <name>                  replace someone's access token
   arkprompt remove <name>                 end a coworker's access
   arkprompt serve                         start the app on this computer`;
 
@@ -39,11 +41,14 @@ function serve(): void {
     process.on("exit", () => agents.stopAll());
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(0));
     // Take the port first: a second copy must not touch prompts the first one is running.
-    createApp(store, workflow).listen(config.port, "127.0.0.1", (error?: Error) => {
-        if (error) throw error;
+    const server = createServer(createApp(store, workflow));
+    server.on("error", error => { throw error; });
+    server.on("listening", () => {
         workflow.recover();
-        console.log(`ArkPrompt is open at http://127.0.0.1:${config.port}`);
+        console.log(`ArkPrompt is open at ${config.socket ?? `http://127.0.0.1:${config.port}`}`);
     });
+    if (config.socket) server.listen({ path: config.socket, readableAll: true, writableAll: true });
+    else server.listen(config.port, "127.0.0.1");
 }
 
 const [command, name, role] = process.argv.slice(2);
@@ -52,6 +57,10 @@ try {
     else if (command === "invite" && name && (role === undefined || role === "reviewer")) {
         const token = openStore().addMember(name, role ?? "contributor");
         console.log(`Access token for ${name}, shown once:\n${token}`);
+    } else if (command === "token" && name) {
+        const token = openStore().replaceToken(name);
+        if (!token) throw new Error(`No coworker named ${name}.`);
+        console.log(`New access token for ${name}, shown once:\n${token}`);
     } else if (command === "remove" && name) {
         if (!openStore().removeMember(name)) throw new Error(`No coworker named ${name}.`);
         console.log(`${name} no longer has access.`);
