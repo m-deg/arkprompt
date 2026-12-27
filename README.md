@@ -1,0 +1,64 @@
+# ArkPrompt
+
+Build software together by prompting together. A coworker writes a prompt, you review it, and only the text you
+approved runs, on your computer and with your tokens.
+
+This is an early version. Try it on a machine you can afford to reset.
+
+## How it works
+
+1. A coworker opens a session for a piece of work and writes a prompt.
+2. An agent reads the prompt and says whether it looks risky. This is advice. It can never approve anything.
+3. You approve the prompt, edit and approve it, or ask for changes. It goes back and forth until it is right.
+4. The approved text runs and everyone in the session sees the result. The next prompt continues the conversation.
+
+Each session handles one prompt at a time. Different sessions run side by side, up to `maxParallelRuns`.
+
+## Start
+
+You need Node.js 22.18 or newer and an agent command. The default is Claude Code with an Anthropic API key.
+
+```sh
+git clone https://github.com/m-deg/arkprompt && cd arkprompt && npm ci
+node src/cli.ts init "Your name"       # prints your access token once
+node src/cli.ts invite "Coworker"      # add "reviewer" to let them approve other people's prompts
+export ANTHROPIC_API_KEY=...
+node src/cli.ts serve                  # http://127.0.0.1:4600
+```
+
+ArkPrompt only listens on your own computer. To let coworkers in, put it behind a private network or an HTTPS proxy
+that you trust. Do not expose the port directly.
+
+## Settings
+
+`init` writes `arkprompt.config.json`:
+
+| Setting | Meaning |
+|---|---|
+| `workdir` | The folder agents work in |
+| `agentHome` | A separate home folder for agents, so they do not use your own sign-ins or settings |
+| `startCommand`, `resumeCommand` | Commands for a session's first and later prompts. The prompt arrives on standard input and `{session}` becomes the conversation ID |
+| `checkCommand` | The checking agent. It must answer with `{"verdict":"clear" or "concern","text":"..."}` |
+| `passEnv` | The environment variables agents receive besides `PATH`, `HOME` and `LANG` |
+| `timeoutMinutes`, `maxParallelRuns` | Limits for each run and for runs at the same time |
+| `port`, `database` | Where the app listens and keeps its data |
+
+Your provider's terms decide which accounts may run other people's prompts. An API key is the safe choice for a team.
+
+By default Claude Code runs without permission to change files. Add the permissions you want to both commands, for
+example `"--permission-mode", "acceptEdits"`.
+
+## What it does not protect you from
+
+- **ArkPrompt is not a sandbox.** An approved prompt runs with your user's rights and can read any file you can. Run
+  ArkPrompt as a separate user, or in a container or virtual machine, when you work with people you do not fully trust.
+- Agents receive the API key named in `passEnv`, so an approved prompt could reveal it. Use a key with a spending limit.
+- The checking agent can be wrong or be fooled. Read what you approve.
+- All sessions share `workdir`, so parallel sessions can edit the same files.
+- Coworkers see the output of their own sessions.
+
+## Development
+
+`npm run typecheck` and `npm test`. The review rules are in `src/workflow.ts`, and the tests next to them in `test/`.
+
+MIT licensed.

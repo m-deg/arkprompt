@@ -1,0 +1,16 @@
+{
+    "name": "arkprompt",
+    "version": "0.1.0",
+    "description": "Prompt together. A coworker writes, you review, and the approved work runs on your machine.",
+    "license": "MIT",
+    "type": "module",
+    "engines": { "node": ">=22.18" },
+    "bin": { "arkprompt": "src/cli.ts" },
+    "scripts": {
+        "start": "node src/cli.ts serve",
+        "test": "node --test \"test/*.test.ts\"",
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": { "express": "^5.3.0" },
+    "devDependencies": { "@types/express": "^5.0.0", "@types/node": "^22.18.0", "typescript": "^5.9.0" }
+}

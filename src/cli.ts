@@ -1,0 +1,59 @@
+#!/usr/bin/env node
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { CommandAgents } from "./agents.ts";
+import { CONFIG_FILE, DEFAULT_CONFIG, loadConfig } from "./config.ts";
+import { createApp } from "./server.ts";
+import { Store } from "./store.ts";
+import { Workflow } from "./workflow.ts";
+
+const HELP = `ArkPrompt: prompt together, review before it runs.
+
+  arkprompt init <your name>              set up this folder and print your access token
+  arkprompt invite <name> [reviewer]      add a coworker and print their access token
+  arkprompt remove <name>                 end a coworker's access
+  arkprompt serve                         start the app on this computer`;
+
+function openStore(): Store {
+    const { database } = loadConfig(CONFIG_FILE);
+    const store = new Store(database);
+    chmodSync(database, 0o600);
+    return store;
+}
+
+function init(name: string): void {
+    if (!existsSync(CONFIG_FILE)) writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULT_CONFIG, null, 4) + "\n");
+    const config = loadConfig(CONFIG_FILE);
+    for (const folder of [config.workdir, config.agentHome]) mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const store = openStore();
+    if (store.hasOwner()) throw new Error("This folder is already set up.");
+    console.log(`Your access token, shown once:\n${store.addMember(name, "owner")}`);
+}
+
+function serve(): void {
+    const config = loadConfig(CONFIG_FILE);
+    const store = openStore();
+    if (!store.hasOwner()) throw new Error('Run "arkprompt init <your name>" first.');
+    const workflow = new Workflow(store, new CommandAgents(config), config.maxParallelRuns);
+    // Take the port first: a second copy must not touch prompts the first one is running.
+    createApp(store, workflow).listen(config.port, "127.0.0.1", (error?: Error) => {
+        if (error) throw error;
+        workflow.recover();
+        console.log(`ArkPrompt is open at http://127.0.0.1:${config.port}`);
+    });
+}
+
+const [command, name, role] = process.argv.slice(2);
+try {
+    if (command === "init" && name) init(name);
+    else if (command === "invite" && name && (role === undefined || role === "reviewer")) {
+        const token = openStore().addMember(name, role ?? "contributor");
+        console.log(`Access token for ${name}, shown once:\n${token}`);
+    } else if (command === "remove" && name) {
+        if (!openStore().removeMember(name)) throw new Error(`No coworker named ${name}.`);
+        console.log(`${name} no longer has access.`);
+    } else if (command === "serve") serve();
+    else console.log(HELP);
+} catch (error) {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+}
