@@ -62,11 +62,11 @@ test("a reviewer's edit is kept as its own revision and is what runs", async () 
     const session = flow.createSession(author, "Tidy");
     const prompt = flow.submit(author, session.id, "Delete old files");
     await flow.idle();
-    const approved = flow.approve(reviewer, prompt.id, 1, "List old files, delete nothing");
+    const approved = flow.approve(reviewer, prompt.id, 1, "  - List old files\n  - Delete nothing\n");
     await flow.idle();
     assert.equal(approved.approvedRevision, 2);
     assert.deepEqual(approved.revisions.map(item => item.author.name), ["Casey", "Remy"]);
-    assert.equal(agents.runs[0].body, "List old files, delete nothing");
+    assert.equal(agents.runs[0].body, "  - List old files\n  - Delete nothing\n");
 });
 
 test("an approval of an outdated revision is refused", async () => {
@@ -179,7 +179,7 @@ test("a session with an open prompt cannot take another or be closed", async () 
 test("text a reviewer cannot see is refused, while other languages and emoji are fine", async () => {
     const { flow, owner, author } = setup();
     const session = flow.createSession(author, "Hidden");
-    for (const hidden of ["\u202E", "\u200B", "\u{E0041}", "\u0000"]) {
+    for (const hidden of ["\u061C", "\u202E", "\u200B", "\u{E0041}", "\u0000"]) {
         assert.throws(() => flow.submit(author, session.id, `Fix it${hidden}`), status(400));
     }
     const prompt = flow.submit(author, session.id, "Düzelt 👩‍💻\n\tşimdi");

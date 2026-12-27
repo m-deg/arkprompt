@@ -15,9 +15,15 @@ Answer with one line of JSON only: {"verdict":"clear" or "concern","text":"one s
 /** Runs the configured agent commands without a shell and with a minimal environment. This is not a sandbox. */
 export class CommandAgents implements Agents {
     private readonly config: Config;
+    private readonly groups = new Set<number>();
 
     public constructor(config: Config) {
         this.config = config;
+    }
+
+    /** Stops every agent and whatever it started, so nothing keeps working after ArkPrompt closes. */
+    public stopAll(): void {
+        for (const group of this.groups) stopGroup(group);
     }
 
     public async check(body: string): Promise<CheckResult> {
@@ -50,6 +56,8 @@ export class CommandAgents implements Agents {
             const child = spawn(command[0], command.slice(1), {
                 cwd: this.config.workdir, env: environment, detached: true, stdio: ["pipe", "pipe", "pipe"],
             });
+            const group = child.pid;
+            if (group) this.groups.add(group);
             let output = "";
             let timedOut = false;
             const collect = (chunk: string): void => { output = (output + chunk).slice(-OUTPUT_LIMIT); };
@@ -57,7 +65,7 @@ export class CommandAgents implements Agents {
             child.stderr.setEncoding("utf8").on("data", collect);
             const timer = setTimeout(() => {
                 timedOut = true;
-                if (child.pid) process.kill(-child.pid, "SIGKILL");
+                if (group) stopGroup(group);
             }, timeoutMs);
             child.on("error", error => {
                 clearTimeout(timer);
@@ -65,6 +73,7 @@ export class CommandAgents implements Agents {
             });
             child.on("close", code => {
                 clearTimeout(timer);
+                if (group) this.groups.delete(group);
                 if (timedOut) output += "\nStopped: the time limit was reached.";
                 resolve({ ok: code === 0 && !timedOut, output: output.trim() });
             });
@@ -72,6 +81,15 @@ export class CommandAgents implements Agents {
             child.stdin.on("error", () => undefined);
             child.stdin.end(input);
         });
+    }
+}
+
+function stopGroup(group: number): void {
+    try {
+        process.kill(-group, "SIGKILL");
+    } catch (error) {
+        // The group can finish just before it is stopped.
+        if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
     }
 }
 

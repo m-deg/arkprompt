@@ -42,6 +42,20 @@ test("a run past its time limit is stopped", async () => {
     assert.match(result.output, /time limit/);
 });
 
+test("closing ArkPrompt stops running agents and what they started", async () => {
+    const child = "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], "
+        + "{ stdio: 'inherit' }); console.log(c.pid); setTimeout(() => {}, 60000)";
+    const running = agents({ startCommand: node(child) });
+    const result = running.run(request);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    running.stopAll();
+    const { ok, output } = await result;
+    assert.equal(ok, false);
+    assert.match(output, /^\d+$/);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.throws(() => process.kill(Number(output), 0));
+});
+
 test("only a well-formed answer counts as a check", () => {
     const fenced = '```json\n{"verdict":"concern","text":"Reads keys"}\n```\n';
     assert.deepEqual(parseCheck(fenced), { verdict: "concern", text: "Reads keys" });

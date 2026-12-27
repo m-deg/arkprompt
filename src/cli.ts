@@ -33,7 +33,10 @@ function serve(): void {
     const config = loadConfig(CONFIG_FILE);
     const store = openStore();
     if (!store.hasOwner()) throw new Error('Run "arkprompt init <your name>" first.');
-    const workflow = new Workflow(store, new CommandAgents(config), config.maxParallelRuns);
+    const agents = new CommandAgents(config);
+    const workflow = new Workflow(store, agents, config.maxParallelRuns);
+    process.on("exit", () => agents.stopAll());
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => process.exit(0));
     // Take the port first: a second copy must not touch prompts the first one is running.
     createApp(store, workflow).listen(config.port, "127.0.0.1", (error?: Error) => {
         if (error) throw error;

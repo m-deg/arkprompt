@@ -48,6 +48,14 @@ test("sign-in sets a cookie that scripts and other sites cannot use", async () =
     assert.match(cookie, /SameSite=Strict/);
 });
 
+test("behind an HTTPS proxy the sign-in cookie is HTTPS-only", async () => {
+    const response = await fetch(`${base}/sign-in`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-Proto": "https" },
+        body: JSON.stringify({ token: tokens.owner }),
+    });
+    assert.match(response.headers.get("set-cookie") ?? "", /; Secure/);
+});
+
 test("requests without a valid token, or not sent as JSON, are refused", async () => {
     assert.equal((await call("wrong", "/sessions")).status, 401);
     const form = await fetch(`${base}/sessions`, {

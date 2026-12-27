@@ -381,8 +381,14 @@ async function refresh() {
     reader = control;
     const { signal } = control;
     try {
-        const result = await api("/sessions", undefined, signal);
+        const [person, result] = await Promise.all([api("/me", undefined, signal), api("/sessions", undefined, signal)]);
         if (signal.aborted) return;
+        if (person.id !== member.id) {
+            // Another tab signed in as someone else. Nothing from the previous person may stay on screen.
+            showLogin();
+            enter(person);
+            return;
+        }
         sessions = result;
         if (!selected && sessions.length) {
             renderList();

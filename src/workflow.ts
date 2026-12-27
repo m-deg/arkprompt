@@ -5,7 +5,7 @@ import type { CheckResult, Member, Prompt, RunRequest, RunResult, Session, Sessi
 export const LIMITS = { title: 120, body: 20_000, note: 2_000 } as const;
 
 /** Control, zero-width, text-direction and tag characters. A reviewer cannot see them but an agent reads them. */
-const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
+const HIDDEN = /[\p{Bidi_Control}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/u;
 
 export interface Agents {
     check(body: string): Promise<CheckResult>;
@@ -33,7 +33,7 @@ export class Workflow {
     public recover(): void {
         for (const id of this.store.idsWithStatus("running")) {
             this.store.transaction(() => {
-                this.store.setOutput(id, "ArkPrompt stopped while this was running. Check the work before trying again.");
+                this.store.setOutput(id, "ArkPrompt stopped while this was running. Check that the agent has stopped, and check its work.");
                 this.store.move(id, "running", "failed");
             });
         }
@@ -51,7 +51,7 @@ export class Workflow {
     }
 
     public createSession(member: Member, title: unknown): Session {
-        return this.visibleSession(member, this.store.addSession(this.text(title, "title", LIMITS.title), member.id));
+        return this.visibleSession(member, this.store.addSession(this.text(title, "title", LIMITS.title).trim(), member.id));
     }
 
     public visibleSession(member: Member, id: number): Session {
@@ -167,7 +167,7 @@ export class Workflow {
         if (typeof value !== "string" || !value.trim()) throw new UserError(400, `Write a ${label} first.`);
         if (value.length > limit) throw new UserError(400, `Keep the ${label} under ${limit} characters.`);
         if (HIDDEN.test(value)) throw new UserError(400, `Remove the hidden characters from the ${label}.`);
-        return value.trim();
+        return value;
     }
 
     private startCheck(promptId: number): void {
