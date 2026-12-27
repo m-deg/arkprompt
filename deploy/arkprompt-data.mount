@@ -1,0 +1,11 @@
+[Unit]
+Description=Files of ArkPrompt's agents, limited in size so they cannot fill the disk other apps use
+
+[Mount]
+What=/datadrive/arkprompt/data.img
+Where=/datadrive/arkprompt/data
+Type=ext4
+Options=loop,nodev,nosuid
+
+[Install]
+WantedBy=multi-user.target

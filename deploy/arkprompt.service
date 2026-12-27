@@ -1,0 +1,41 @@
+[Unit]
+Description=ArkPrompt coworking app (https://bigbetgroup.com/arkprompt/)
+After=network.target
+RequiresMountsFor=/datadrive/arkprompt/data
+
+[Service]
+# Installed by deploy/install.ts. Coworkers' approved prompts run here, so the account, the files and the
+# network it can reach are limited outside the agent. agent.sh adds a separate sandbox for each agent.
+User=arkprompt
+WorkingDirectory=/datadrive/arkprompt/config
+ExecStart=/datadrive/arkprompt/release/bin/node /datadrive/arkprompt/release/app/src/cli.ts serve
+# The agents' API key. Without it the app works, but checks and runs report that the key is missing.
+EnvironmentFile=-/etc/arkprompt.env
+RuntimeDirectory=arkprompt
+Restart=always
+RestartSec=5
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictSUIDSGID=yes
+# Hide every other project, database and secret on this disk.
+TemporaryFileSystem=/datadrive:ro
+BindReadOnlyPaths=/datadrive/arkprompt
+BindPaths=/datadrive/arkprompt/data /datadrive/arkprompt/state
+# Keep agents away from this server's own services, the private network and Azure's metadata.
+IPAddressDeny=127.0.0.0/8 ::1/128 169.254.0.0/16 fe80::/64 fc00::/7 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 168.63.129.16/32
+
+MemoryHigh=1536M
+MemoryMax=2G
+# One agent running out of memory must not stop the app.
+OOMPolicy=continue
+CPUQuota=150%
+Nice=10
+TasksMax=400
+
+[Install]
+WantedBy=multi-user.target

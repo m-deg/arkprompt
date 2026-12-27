@@ -60,6 +60,22 @@ example `"--permission-mode", "acceptEdits"`.
 - All sessions share `workdir`, so parallel sessions can edit the same files.
 - Coworkers see the output of their own sessions.
 
+## This repository's own server
+
+`website/` holds the pages of [arkprompt.ai](https://arkprompt.ai), and `deploy/` installs them and the hosted app on a
+Debian server with Nginx, Node.js, Git and bubblewrap. Nothing else is needed. On the server, from a clone:
+
+```sh
+git pull && node deploy/install.ts     # installs or updates; puts the previous version back if the new one fails
+deploy/set-key.sh                      # asks for the agents' API key and restarts the app
+```
+
+An update restarts the app, which stops runs in progress. Nginx must load `/etc/nginx/conf.d/*.project`.
+
+The app runs as its own user. It cannot reach the server's other files, its private network or local services, and each
+agent runs in a separate sandbox. To host it elsewhere, change the names in `deploy/`. The certificate goes in
+`/datadrive/arkprompt/tls/`. The site that hosts the app includes `/etc/nginx/bigbetgroup.d/*.locations`.
+
 ## Development
 
 `npm run typecheck` and `npm test`. The review rules are in `src/workflow.ts`, and the tests next to them in `test/`.

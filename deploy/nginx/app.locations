@@ -1,0 +1,17 @@
+# The coworking app, inside the server block of the site that hosts it. The app signs people in itself.
+location = /arkprompt {
+    return 308 /arkprompt/;
+}
+
+location ^~ /arkprompt/ {
+    proxy_pass http://unix:/run/arkprompt/app.sock:/;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    # Other apps share this address. Do not hand their sign-ins to this one, or its sign-in to them.
+    proxy_set_header Authorization "";
+    proxy_set_header Cookie "arkprompt_token=$cookie_arkprompt_token";
+    proxy_cookie_path / /arkprompt/;
+    add_header X-Robots-Tag "noindex, nofollow" always;
+}
