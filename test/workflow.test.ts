@@ -175,3 +175,15 @@ test("a session with an open prompt cannot take another or be closed", async () 
     assert.throws(() => flow.setDone(owner, session.id, true), status(409));
     await flow.idle();
 });
+
+test("text a reviewer cannot see is refused, while other languages and emoji are fine", async () => {
+    const { flow, owner, author } = setup();
+    const session = flow.createSession(author, "Hidden");
+    for (const hidden of ["\u202E", "\u200B", "\u{E0041}", "\u0000"]) {
+        assert.throws(() => flow.submit(author, session.id, `Fix it${hidden}`), status(400));
+    }
+    const prompt = flow.submit(author, session.id, "Düzelt 👩‍💻\n\tşimdi");
+    await flow.idle();
+    assert.throws(() => flow.approve(owner, prompt.id, 1, "ok\u2066"), status(400));
+    assert.equal(flow.listPrompts(owner, session.id)[0].status, "in_review");
+});

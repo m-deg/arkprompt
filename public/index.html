@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ArkPrompt</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="./app.css">
+    <script type="module" src="./app.js"></script>
+</head>
+<body>
+    <div id="gate">
+        <header class="masthead">
+            <span class="brand"><img src="./favicon.svg" alt="" width="48" height="40">ArkPrompt</span>
+            <span class="license">Open source <span aria-hidden="true">/</span> MIT</span>
+        </header>
+        <main class="welcome">
+            <div class="gate-content">
+                <noscript>Enable JavaScript to use ArkPrompt.</noscript>
+                <div id="startup">
+                    <p class="eyebrow waves" role="status" id="startup-message">Opening workspace…</p>
+                    <button type="button" id="retry-start" hidden>Try again</button>
+                </div>
+                <form id="login" method="post" hidden>
+                    <div class="eyebrow waves">Workspace</div>
+                    <h1>Sign in</h1>
+                    <p class="intro">Enter your access token to open your sessions.</p>
+                    <label for="token">Access token</label>
+                    <div class="field">
+                        <span data-icon="key"></span>
+                        <input id="token" type="password" placeholder="Paste your token" required
+                               spellcheck="false" autocapitalize="off" autocomplete="current-password">
+                        <button type="button" id="show-token" class="plain" aria-label="Show access token">
+                            <span data-icon="eye"></span>
+                        </button>
+                    </div>
+                    <p class="form-error" id="login-error" role="alert"></p>
+                    <button class="primary" type="submit">Sign in <span data-icon="arrow"></span></button>
+                </form>
+            </div>
+            <img class="illustration" alt="" src="./ark.svg" width="640" height="450">
+        </main>
+    </div>
+
+    <div id="workspace" hidden>
+        <header class="bar">
+            <span class="brand"><img src="./favicon.svg" alt="" width="36" height="30">ArkPrompt</span>
+            <div class="account">
+                <span id="initials" class="avatar" aria-hidden="true"></span>
+                <div class="identity">
+                    <b id="name" dir="auto"></b>
+                    <span id="role"></span>
+                </div>
+                <button type="button" class="plain" id="sign-out" title="Sign out" aria-label="Sign out">
+                    <span data-icon="exit"></span><span>Sign out</span>
+                </button>
+            </div>
+        </header>
+        <div id="connection" class="notice" hidden>
+            <span data-icon="alert"></span><span role="status" id="connection-text"></span>
+            <button type="button" id="retry" class="plain">Retry</button>
+        </div>
+        <div class="panes">
+            <nav id="sidebar" aria-label="Sessions">
+                <div class="list-head">
+                    <div class="row spread">
+                        <h2>Sessions</h2>
+                        <button type="button" id="new" class="primary small"><span data-icon="plus"></span>New session</button>
+                    </div>
+                    <label class="field search">
+                        <span data-icon="search"></span>
+                        <input type="search" id="filter" aria-label="Search sessions by title or creator" placeholder="Search sessions" autocomplete="off">
+                    </label>
+                </div>
+                <div id="list">
+                    <p id="list-info" role="status">Loading sessions…</p>
+                    <section hidden>
+                        <h3 class="eyebrow">Needs review <span></span></h3>
+                        <div id="reviews"></div>
+                    </section>
+                    <section hidden>
+                        <h3 class="eyebrow">Open <span></span></h3>
+                        <div id="open"></div>
+                    </section>
+                    <section hidden>
+                        <h3 class="eyebrow">Done <span></span></h3>
+                        <div id="done"></div>
+                    </section>
+                </div>
+            </nav>
+            <main id="main" tabindex="-1">
+                <button class="plain small" id="back" type="button"><span data-icon="back"></span>Sessions</button>
+                <div id="feedback" class="notice" hidden>
+                    <span data-icon="alert"></span><span role="alert" id="feedback-text"></span>
+                    <button type="button" class="plain" id="dismiss" aria-label="Dismiss message"><span data-icon="x"></span></button>
+                </div>
+                <div id="placeholder" role="status">
+                    <img src="./ark.svg" width="240" height="169" alt="" hidden>
+                    <h1>Loading sessions…</h1>
+                    <p></p>
+                    <button class="primary" type="button" hidden><span data-icon="plus"></span>New session</button>
+                </div>
+                <div id="session" hidden>
+                    <header class="session-head">
+                        <div class="column">
+                            <div class="row spread">
+                                <div class="eyebrow waves" id="session-number"></div>
+                                <button class="small plain" type="button" id="jump" hidden aria-label="Jump to latest" title="Jump to latest">
+                                    <span data-icon="down"></span><span>Latest</span>
+                                </button>
+                                <button type="button" class="small" id="toggle-done"></button>
+                            </div>
+                            <h1 id="title" dir="auto" tabindex="-1"></h1>
+                            <div class="metadata">
+                                <span id="creator" dir="auto"></span><span id="created"></span><span id="count"></span>
+                            </div>
+                        </div>
+                    </header>
+                    <div id="scroller" tabindex="0" role="region" aria-label="Conversation">
+                        <div class="column" id="thread"></div>
+                    </div>
+                    <div id="announcement" class="sr-only" role="status"></div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <dialog id="create" aria-labelledby="create-heading">
+        <form id="create-form" method="post">
+            <div class="row spread">
+                <h2 id="create-heading">New session</h2>
+                <button type="button" class="plain" id="close-create" aria-label="Close"><span data-icon="x"></span></button>
+            </div>
+            <label for="new-title">Session title</label>
+            <input id="new-title" placeholder="Name this piece of work" required maxlength="120" autocomplete="off" autofocus>
+            <p class="form-error" role="alert" id="create-error"></p>
+            <div class="buttons">
+                <button type="button" id="cancel-create">Cancel</button>
+                <button class="primary" type="submit">Create session</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>

@@ -4,6 +4,9 @@ import type { CheckResult, Member, Prompt, RunRequest, RunResult, Session, Sessi
 
 export const LIMITS = { title: 120, body: 20_000, note: 2_000 } as const;
 
+/** Control, zero-width, text-direction and tag characters. A reviewer cannot see them but an agent reads them. */
+const HIDDEN = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u200E\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u{E0000}-\u{E007F}]/u;
+
 export interface Agents {
     check(body: string): Promise<CheckResult>;
     run(request: RunRequest): Promise<RunResult>;
@@ -163,6 +166,7 @@ export class Workflow {
     private text(value: unknown, label: string, limit: number): string {
         if (typeof value !== "string" || !value.trim()) throw new UserError(400, `Write a ${label} first.`);
         if (value.length > limit) throw new UserError(400, `Keep the ${label} under ${limit} characters.`);
+        if (HIDDEN.test(value)) throw new UserError(400, `Remove the hidden characters from the ${label}.`);
         return value.trim();
     }
 
