@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, writeFileSync } from "node:fs";
 import { CommandAgents } from "./agents.ts";
 import { CONFIG_FILE, DEFAULT_CONFIG, loadConfig } from "./config.ts";
 import { createApp } from "./server.ts";
@@ -15,9 +15,10 @@ const HELP = `ArkPrompt: prompt together, review before it runs.
 
 function openStore(): Store {
     const { database } = loadConfig(CONFIG_FILE);
-    const store = new Store(database);
+    // SQLite gives its side files the same access as the database, so make that private before opening it.
+    closeSync(openSync(database, "a", 0o600));
     chmodSync(database, 0o600);
-    return store;
+    return new Store(database);
 }
 
 function init(name: string): void {
