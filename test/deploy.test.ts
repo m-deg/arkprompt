@@ -104,6 +104,19 @@ test("after a failed update the owner gets a new link, unless an earlier version
     assert.ok(existsSync(marker));
 });
 
+test("the service can read the new version even if the installing user keeps files private", t => {
+    const { fake, installer } = setup(t);
+    const usual = process.umask(0o077);
+    t.after(() => { process.umask(usual); });
+    let used = -1;
+    fake.fails = command => {
+        if (command[0] === "npm") used = process.umask();
+        return command[0] === "npm";
+    };
+    assert.throws(() => installer.prepareRelease(), /on purpose/);
+    assert.equal(used, 0o022);
+});
+
 test("a failed download leaves the running version alone", t => {
     const { fake, installer, release, version } = setup(t);
     release("release", "old");

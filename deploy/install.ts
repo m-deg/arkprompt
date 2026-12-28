@@ -79,6 +79,8 @@ export class Installer {
 
     /** Builds the new version next to the running one, so a failed download changes nothing. */
     public prepareRelease(): void {
+        // The service runs as another user and must be able to read these files, whoever installs them.
+        process.umask(0o022);
         const next = `${this.root}/release.new`;
         this.sudo("rm", "-rf", next);
         this.sudo("install", "-d", "-m", "0755", "-o", String(process.getuid?.()), next, `${next}/bin`, `${next}/app`);
