@@ -14,6 +14,7 @@ export function setText(node, text) {
 const paths = {
     plus: "M12 5v14M5 12h14",
     x: "m6 6 12 12M6 18 18 6",
+    mail: "M3 5h18v14H3zM3 6l9 7 9-7",
     key: "M21 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12.5 11.5 3 21m1-1 3 2m0-5 3 3",
     eye: "M2 12q10-16 20 0-10 16-20 0Zm13 0a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
     eyeOff: "m3 3 18 18M9 4.5Q16 2 22 12l-3 4M5 7l-3 5q6 10 15 7",

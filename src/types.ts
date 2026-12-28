@@ -9,6 +9,25 @@ export interface Member {
     role: Role;
 }
 
+/** What the owner sees about a coworker. */
+export interface MemberDetails extends Member {
+    /** Null until the person used their first link. */
+    email: string | null;
+    /** Whether an unused link still works. */
+    link: boolean;
+}
+
+export interface Invitation {
+    name: string;
+    email: string | null;
+}
+
+export interface InvitedMember {
+    member: MemberDetails;
+    /** The secret part of the one-time link. */
+    token: string;
+}
+
 export interface Session {
     id: number;
     title: string;

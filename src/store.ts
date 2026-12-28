@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type {
-    CheckResult, Member, Note, Prompt, PromptStatus, Revision, Role, Session, SessionSummary,
+    CheckResult, Member, MemberDetails, Note, Prompt, PromptStatus, Revision, Role, Session, SessionSummary,
 } from "./types.ts";
 
 type Row = Record<string, any>;
@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS members (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
     role TEXT NOT NULL CHECK (role IN ('owner', 'reviewer', 'contributor')),
     token_hash TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS sign_ins (
+    token_hash TEXT PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members (id), expires_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent_session_id TEXT NOT NULL UNIQUE,
     member_id INTEGER NOT NULL REFERENCES members (id), done INTEGER NOT NULL DEFAULT 0,
@@ -31,6 +33,17 @@ CREATE TABLE IF NOT EXISTS notes (
     member_id INTEGER REFERENCES members (id), verdict TEXT, text TEXT NOT NULL, created_at TEXT NOT NULL);
 `;
 
+/**
+ * Added after the first version, which signed people in with token_hash. That column is only kept so that going back to
+ * the first version still works.
+ */
+const MEMBER_COLUMNS = ["email TEXT", "password_hash TEXT", "link_hash TEXT", "link_expires_at TEXT"];
+const DAY_MS = 86_400_000;
+const LINK_DAYS = 7;
+export const SIGN_IN_DAYS = 30;
+
+const newToken = (): string => randomBytes(24).toString("base64url");
+const inDays = (days: number): string => new Date(Date.now() + days * DAY_MS).toISOString();
 const hash = (token: string): string => createHash("sha256").update(token).digest("hex");
 const now = (): string => new Date().toISOString();
 
@@ -42,6 +55,13 @@ export class Store {
         this.db = new DatabaseSync(path);
         this.db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
         this.db.exec(SCHEMA);
+        this.transaction(() => {
+            const existing = this.all("PRAGMA table_info(members)").map(row => row.name);
+            for (const column of MEMBER_COLUMNS) {
+                if (!existing.includes(column.split(" ")[0])) this.db.exec(`ALTER TABLE members ADD COLUMN ${column}`);
+            }
+            this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS member_emails ON members (email) WHERE active = 1");
+        });
     }
 
     public close(): void {
@@ -60,27 +80,90 @@ export class Store {
         }
     }
 
-    /** Returns the member's sign-in token. Only its hash is kept, so it cannot be shown again. */
+    /** Returns the secret of the member's one-time link. Only its hash is kept, so it cannot be shown again. */
     public addMember(name: string, role: Role): string {
-        const token = randomBytes(24).toString("base64url");
-        this.insert("INSERT INTO members (name, role, token_hash) VALUES (?, ?, ?)", name, role, hash(token));
+        const token = newToken();
+        this.insert(
+            "INSERT INTO members (name, role, token_hash, link_hash, link_expires_at) VALUES (?, ?, ?, ?, ?)",
+            name, role, hash(newToken()), hash(token), inDays(LINK_DAYS)
+        );
         return token;
     }
 
-    /** Replaces a lost or exposed token. The old one stops working at once. */
-    public replaceToken(name: string): string | null {
-        const token = randomBytes(24).toString("base64url");
-        const changed = this.change("UPDATE members SET token_hash = ? WHERE name = ? AND active = 1", hash(token), name);
+    /** Makes a new one-time link. An earlier link stops working, but the password and sign-ins stay until it is used. */
+    public newLink(name: string): string | null {
+        const token = newToken();
+        const changed = this.change(
+            "UPDATE members SET link_hash = ?, link_expires_at = ? WHERE name = ? AND active = 1",
+            hash(token), inDays(LINK_DAYS), name
+        );
         return changed ? token : null;
     }
 
+    public memberByLink(token: string): MemberDetails | null {
+        const row = this.get(
+            "SELECT * FROM members WHERE link_hash = ? AND link_expires_at > ? AND active = 1", hash(token), now()
+        );
+        return row ? this.toDetails(row) : null;
+    }
+
+    /** Uses up the member's link and ends their sign-ins. */
+    public setPassword(id: number, email: string, passwordHash: string): void {
+        this.change(
+            "UPDATE members SET email = ?, password_hash = ?, link_hash = NULL, link_expires_at = NULL WHERE id = ?",
+            email, passwordHash, id
+        );
+        this.change("DELETE FROM sign_ins WHERE member_id = ?", id);
+    }
+
+    public passwordFor(email: string): { member: Member; passwordHash: string } | null {
+        const row = this.get("SELECT * FROM members WHERE email = ? AND password_hash IS NOT NULL AND active = 1", email);
+        return row ? { member: this.toMember(row), passwordHash: row.password_hash } : null;
+    }
+
+    /** Starts a sign-in if the password that was checked is still the current one. Returns its token. */
+    public signIn(memberId: number, passwordHash: string): string | null {
+        const token = newToken();
+        this.change("DELETE FROM sign_ins WHERE expires_at <= ?", now());
+        const added = this.change(
+            `INSERT INTO sign_ins (token_hash, member_id, expires_at)
+             SELECT ?, id, ? FROM members WHERE id = ? AND password_hash = ? AND active = 1`,
+            hash(token), inDays(SIGN_IN_DAYS), memberId, passwordHash
+        );
+        return added ? token : null;
+    }
+
+    public signOut(token: string): void {
+        this.change("DELETE FROM sign_ins WHERE token_hash = ?", hash(token));
+    }
+
+    /** Ends all access. The row and name stay for the history. The email can be used again. */
     public removeMember(name: string): boolean {
-        return this.change("UPDATE members SET active = 0 WHERE name = ? AND role <> 'owner'", name) === 1;
+        return this.change(
+            `UPDATE members SET active = 0, email = NULL, password_hash = NULL, link_hash = NULL, link_expires_at = NULL
+             WHERE name = ? AND active = 1 AND role <> 'owner'`, name
+        ) === 1;
     }
 
     public memberByToken(token: string): Member | null {
-        const row = this.get("SELECT id, name, role FROM members WHERE token_hash = ? AND active = 1", hash(token));
-        return row ? { id: row.id, name: row.name, role: row.role } : null;
+        const row = this.get(
+            `SELECT m.* FROM sign_ins s JOIN members m ON m.id = s.member_id
+             WHERE s.token_hash = ? AND s.expires_at > ? AND m.active = 1`,
+            hash(token), now()
+        );
+        return row ? this.toMember(row) : null;
+    }
+
+    public members(): MemberDetails[] {
+        return this.all("SELECT * FROM members WHERE active = 1 ORDER BY id").map(row => this.toDetails(row));
+    }
+
+    public nameTaken(name: string): boolean {
+        return this.get("SELECT id FROM members WHERE name = ?", name) !== undefined;
+    }
+
+    public emailTaken(email: string, exceptId: number): boolean {
+        return this.get("SELECT id FROM members WHERE email = ? AND id <> ? AND active = 1", email, exceptId) !== undefined;
     }
 
     public hasOwner(): boolean {
@@ -209,7 +292,15 @@ export class Store {
     private member(id: number): Member {
         const row = this.get("SELECT id, name, role FROM members WHERE id = ?", id);
         if (!row) throw new Error(`Member ${id} is missing.`);
+        return this.toMember(row);
+    }
+
+    private toMember(row: Row): Member {
         return { id: row.id, name: row.name, role: row.role };
+    }
+
+    private toDetails(row: Row): MemberDetails {
+        return { ...this.toMember(row), email: row.email, link: row.link_expires_at !== null && row.link_expires_at > now() };
     }
 
     private get(sql: string, ...values: SQLInputValue[]): Row | undefined {

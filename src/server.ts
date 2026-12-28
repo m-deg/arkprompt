@@ -1,7 +1,8 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { join } from "node:path";
+import { Accounts } from "./accounts.ts";
 import { UserError } from "./errors.ts";
-import type { Store } from "./store.ts";
+import { SIGN_IN_DAYS, type Store } from "./store.ts";
 import type { Member } from "./types.ts";
 import type { Workflow } from "./workflow.ts";
 
@@ -12,9 +13,11 @@ type Handler = (member: Member, request: Request) => unknown;
 
 export function createApp(store: Store, workflow: Workflow): Express {
     const app = express();
+    const accounts = new Accounts(store);
     app.disable("x-powered-by");
     // Only programs on this computer can connect, so the HTTPS proxy among them can say how the visitor connected.
-    app.set("trust proxy", true);
+    // Trust only what that proxy added itself: the visitor can send earlier addresses to get around the sign-in limit.
+    app.set("trust proxy", 1);
     app.use((_request, response, next) => {
         response.set({
             "Content-Security-Policy": CONTENT_POLICY, "X-Content-Type-Options": "nosniff",
@@ -32,7 +35,7 @@ export function createApp(store: Store, workflow: Workflow): Express {
 
     const signedIn = (handler: Handler) => (request: Request, response: Response): void => {
         const member = store.memberByToken(readCookie(request));
-        if (!member) throw new UserError(401, "Sign in with your access token.");
+        if (!member) throw new UserError(401, "Sign in to continue.");
         response.json(handler(member, request));
     };
     const id = (request: Request): number => {
@@ -41,20 +44,37 @@ export function createApp(store: Store, workflow: Workflow): Express {
         return value;
     };
 
-    app.post("/api/sign-in", (request, response) => {
-        const token: unknown = request.body?.token;
-        const member = typeof token === "string" ? store.memberByToken(token) : null;
-        if (!member) throw new UserError(401, "That access token is not valid.");
+    const enter = (request: Request, response: Response, { member, token }: { member: Member; token: string }): void => {
         response.cookie(COOKIE, token, {
-            httpOnly: true, sameSite: "strict", secure: request.secure, maxAge: 30 * 86_400_000,
+            httpOnly: true, sameSite: "strict", secure: request.secure, maxAge: SIGN_IN_DAYS * 86_400_000,
         });
         response.json(member);
+    };
+
+    app.post("/api/sign-in", async (request, response) => {
+        const { email, password } = request.body ?? {};
+        enter(request, response, await accounts.signIn(email, password, request.ip ?? ""));
     });
-    app.post("/api/sign-out", (_request, response) => {
+    // The secret of a link stays in the request body, so no server log records it.
+    app.post("/api/link", (request, response) => { response.json(accounts.invitation(request.body?.token)); });
+    app.post("/api/join", async (request, response) => {
+        const { token, email, password } = request.body ?? {};
+        enter(request, response, await accounts.join(token, email, password));
+    });
+    app.post("/api/sign-out", (request, response) => {
+        store.signOut(readCookie(request));
         response.clearCookie(COOKIE);
         response.json({});
     });
     app.get("/api/me", signedIn(member => member));
+    app.get("/api/members", signedIn(member => accounts.list(member)));
+    app.post("/api/members", signedIn((member, request) =>
+        accounts.invite(member, request.body?.name, request.body?.role)));
+    app.post("/api/members/:id/link", signedIn((member, request) => accounts.newLink(member, id(request))));
+    app.post("/api/members/:id/remove", signedIn((member, request) => {
+        accounts.remove(member, id(request));
+        return {};
+    }));
     app.get("/api/sessions", signedIn(member => workflow.listSessions(member)));
     app.post("/api/sessions", signedIn((member, request) => workflow.createSession(member, request.body?.title)));
     app.post("/api/sessions/:id/done", signedIn((member, request) =>

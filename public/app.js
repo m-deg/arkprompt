@@ -1,4 +1,4 @@
-import { $, closed, element, icon, initials, setText, statusLabels } from "./ui.js";
+import { $, button, closed, element, icon, initials, setText, statusLabels } from "./ui.js";
 import { Conversation } from "./conversation.js";
 
 for (const target of document.querySelectorAll("[data-icon]")) {
@@ -6,6 +6,7 @@ for (const target of document.querySelectorAll("[data-icon]")) {
 }
 
 async function api(path, data, signal) {
+    const person = member;
     const options = { signal, credentials: "same-origin", cache: "no-store" };
     if (data !== undefined) {
         options.method = "POST";
@@ -23,12 +24,17 @@ async function api(path, data, signal) {
     if (!response.ok || !result) {
         const error = new Error(result?.error || "Couldn’t load ArkPrompt. Try again.");
         error.status = response.status;
+        if (error.status === 401 && person && person === member && !signal?.aborted) showLogin(error.message);
         throw error;
     }
     return result;
 }
 
 const workspace = $("#workspace");
+const login = $("#login");
+const password = $("#password");
+const submitLogin = $("#login button[type=submit]");
+const coworkers = $("#coworkers");
 const dialog = $("#create");
 const scroller = $("#scroller");
 const list = $("#list");
@@ -37,6 +43,8 @@ const views = new Map();
 const rows = new Map();
 const reviewAuthors = new Map();
 let member = null;
+let authRequests;
+let joining;
 let sessions = [];
 let current = null;
 let selected = null;
@@ -58,36 +66,71 @@ function connection(message = "") {
     setText($("#connection-text"), message);
 }
 
-function showLogin(message = "") {
+function resetAccount() {
+    authRequests?.abort();
+    authRequests = new AbortController();
     cancelRead();
     generation++;
     member = current = selected = null;
     sessions = [];
     dialog.close();
     $("#create-form").reset();
+    $("#create-error").textContent = "";
+    $("#create-form button[type=submit]").disabled = $("#new-title").readOnly = false;
+    coworkers.close();
+    clearCoworkers();
+    $("#open-coworkers").hidden = true;
+    $("#sign-out").disabled = false;
     $("#filter").value = "";
     views.clear();
     reviewAuthors.clear();
     for (const row of rows.values()) row.remove();
     rows.clear();
     $("#thread").replaceChildren();
-    for (const target of ["#title", "#creator", "#initials", "#name", "#role"]) $(target).textContent = "";
-    document.title = "Sign in · ArkPrompt";
+    for (const target of ["#title", "#creator", "#session-number", "#created", "#count", "#announcement",
+        "#initials", "#name", "#role", "#login-heading", "#login-error"]) $(target).textContent = "";
     workspace.hidden = true;
-    $("#gate").hidden = $("#login").hidden = false;
-    $("#startup").hidden = true;
-    $("#login-error").textContent = message;
-    $("#token").value = "";
-    setTokenVisibility(false);
+    $("#gate").hidden = false;
+    $("#startup").hidden = login.hidden = true;
+    login.reset();
+    submitLogin.disabled = false;
+    setPasswordVisibility(false);
     connection();
     notify();
 }
 
+function joinToken() {
+    return /^#join\/([A-Za-z0-9_-]{32})$/.exec(location.hash)?.[1];
+}
+
+function clearHash() {
+    history.replaceState(null, "", location.pathname + location.search);
+    joining = undefined;
+}
+
+function showLogin(message = "", invite = null) {
+    resetAccount();
+    if (!invite && joining) clearHash();
+    document.title = invite ? "Set password · ArkPrompt" : "Sign in · ArkPrompt";
+    login.hidden = false;
+    $("#login-heading").textContent = invite ? "Welcome, " + invite.name : "Sign in";
+    $("#email").value = invite?.email || "";
+    $("#password-label").textContent = invite ? "New password" : "Password";
+    password.autocomplete = invite ? "new-password" : "current-password";
+    password.minLength = invite ? 10 : 0;
+    $("#password-hint").textContent = invite ? "At least 10 characters" : "";
+    $("#login-action").textContent = invite ? "Set password and sign in" : "Sign in";
+    $("#forgot").hidden = !!invite;
+    $("#login-error").textContent = message;
+    $("#login-heading").focus({ preventScroll: true });
+}
+
 function enter(person) {
+    resetAccount();
     member = person;
     $("#gate").hidden = true;
     workspace.hidden = false;
-    $("#token").value = "";
+    $("#open-coworkers").hidden = person.role !== "owner";
     $("#initials").textContent = initials(person.name);
     $("#name").textContent = person.name;
     $("#role").textContent = person.role;
@@ -97,39 +140,69 @@ function enter(person) {
     navigate();
 }
 
-function setTokenVisibility(visible) {
-    $("#token").type = visible ? "text" : "password";
-    const toggle = $("#show-token");
-    toggle.setAttribute("aria-label", visible ? "Hide access token" : "Show access token");
+function setPasswordVisibility(visible) {
+    password.type = visible ? "text" : "password";
+    const toggle = $("#show-password");
+    toggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
     toggle.replaceChildren(icon(visible ? "eyeOff" : "eye"));
 }
 
+function startupError(error) {
+    if (error.status === 401) return showLogin(joining ? error.message : "");
+    const expired = joining && error.status === 410;
+    login.reset();
+    login.hidden = true;
+    $("#startup").hidden = false;
+    $("#startup-message").textContent = error.message;
+    $("#retry-start").hidden = !!expired;
+    $("#back-login").hidden = !expired;
+    $(expired ? "#back-login" : "#retry-start").focus();
+}
+
 async function startup() {
-    $("#startup-message").textContent = "Opening workspace…";
-    $("#retry-start").hidden = true;
+    resetAccount();
+    const { signal } = authRequests;
+    joining = joinToken();
+    document.title = "ArkPrompt";
+    $("#startup").hidden = false;
+    $("#startup-message").textContent = joining ? "Checking your link…" : "Opening workspace…";
+    $("#retry-start").hidden = $("#back-login").hidden = true;
     try {
-        enter(await api("/me"));
+        const result = joining ? await api("/link", { token: joining }, signal) : await api("/me", undefined, signal);
+        if (signal.aborted || joining !== joinToken()) return;
+        if (joining) showLogin("", result);
+        else enter(result);
     } catch (error) {
-        if (error.status === 401) return showLogin();
-        $("#startup-message").textContent = error.message;
-        $("#retry-start").hidden = false;
+        if (!signal.aborted && joining === joinToken()) startupError(error);
     }
 }
 
 $("#retry-start").addEventListener("click", startup);
-$("#show-token").addEventListener("click", () => setTokenVisibility($("#token").type === "password"));
-$("#login").addEventListener("submit", async event => {
+$("#back-login").addEventListener("click", () => {
+    // Opens the workspace instead when this browser is still signed in.
+    clearHash();
+    startup();
+});
+$("#show-password").addEventListener("click", () => setPasswordVisibility(password.type === "password"));
+login.addEventListener("submit", async event => {
     event.preventDefault();
-    const submit = $("#login button[type=submit]");
-    if (submit.disabled) return;
-    submit.disabled = true;
+    if (login.hidden || submitLogin.disabled || joining !== joinToken()) return;
+    const { signal } = authRequests;
+    submitLogin.disabled = true;
     $("#login-error").textContent = "";
+    const data = { email: $("#email").value.trim(), password: password.value };
+    if (joining) data.token = joining;
     try {
-        enter(await api("/sign-in", { token: $("#token").value.trim() }));
+        const person = await api(joining ? "/join" : "/sign-in", data, signal);
+        if (signal.aborted || joining !== joinToken()) return;
+        if (joining) clearHash();
+        enter(person);
     } catch (error) {
+        if (signal.aborted || joining !== joinToken()) return;
+        if (joining && (error.status === 410 || error.status === 401)) return startupError(error);
         $("#login-error").textContent = error.message;
     } finally {
-        submit.disabled = false;
+        if (!signal.aborted) submitLogin.disabled = false;
     }
 });
 
@@ -137,15 +210,155 @@ $("#sign-out").addEventListener("click", async () => {
     const person = member;
     $("#sign-out").disabled = true;
     try {
-        await api("/sign-out", {});
-        if (person === member) {
-            history.replaceState(null, "", location.pathname + location.search);
+        await api("/sign-out", {}, authRequests.signal);
+        if (person === member && !joinToken()) {
+            clearHash();
             showLogin();
         }
     } catch (error) {
         if (person === member) connection("Couldn’t sign out. " + error.message);
     } finally {
-        $("#sign-out").disabled = false;
+        if (person === member) $("#sign-out").disabled = false;
+    }
+});
+
+const people = $("#people");
+const actions = $("#people-actions");
+const inviteForm = $("#invite");
+const confirmation = $("#confirm-remove");
+const shareLink = $("#share-link");
+let coworkerRequests;
+
+function clearLink() {
+    $("#share").hidden = true;
+    shareLink.value = "";
+    $("#recipient").textContent = $("#copy-status").textContent = "";
+}
+
+function clearCoworkers() {
+    coworkerRequests?.abort();
+    clearLink();
+    confirmation.replaceChildren();
+    people.replaceChildren();
+    inviteForm.reset();
+    actions.hidden = true;
+    actions.disabled = false;
+    $("#people-status").textContent = $("#people-error").textContent = "";
+}
+
+function confirmRemoval(person, row, trigger) {
+    clearLink();
+    $("#people-error").textContent = $("#people-status").textContent = "";
+    actions.disabled = true;
+    const question = element("b", "", "Remove " + person.name + " from the workspace?");
+    question.id = "remove-question";
+    const cancel = button("Cancel", null, "small", () => {
+        confirmation.replaceChildren();
+        actions.disabled = false;
+        trigger.focus();
+    });
+    cancel.setAttribute("aria-describedby", question.id);
+    const remove = button("Remove", null, "small danger", () => {
+        confirmation.replaceChildren();
+        actions.disabled = false;
+        manage("/" + person.id + "/remove", {}, row);
+    });
+    remove.setAttribute("aria-describedby", question.id);
+    confirmation.replaceChildren(question, cancel, remove);
+    cancel.focus();
+}
+
+function personRow(person) {
+    const row = element("li", "line spread");
+    const info = element("div");
+    const identity = element("div", "line");
+    identity.append(element("bdi", "author", person.name), element("span", "hint", person.role));
+    info.append(identity, element("div", "hint", person.email || (person.link ? "Invited" : "Link expired")));
+    const buttons = element("div", "line");
+    // The owner's own link only comes from the server, so a stolen sign-in cannot be used to take over the workspace.
+    if (person.role !== "owner") {
+        const link = button("New link", null, "small", () => manage("/" + person.id + "/link", {}, row));
+        link.setAttribute("aria-label", "New link for " + person.name);
+        const remove = button("Remove", null, "small plain danger", () => confirmRemoval(person, row, remove));
+        remove.setAttribute("aria-label", "Remove " + person.name);
+        buttons.append(link, remove);
+    }
+    row.append(info, buttons);
+    return row;
+}
+
+// One action at a time. Closing and reopening starts a fresh dialog, even for the same owner.
+async function manage(path = "", data, row) {
+    if (actions.disabled || !coworkers.open || member?.role !== "owner") return;
+    const { signal } = coworkerRequests;
+    actions.disabled = true;
+    clearLink();
+    $("#retry-people").hidden = true;
+    $("#people-error").textContent = "";
+    const status = $("#people-status");
+    status.textContent = !data ? "Loading coworkers…" : path.endsWith("/remove") ? "Removing coworker…" : "Creating link…";
+    try {
+        const result = await api("/members" + path, data, signal);
+        if (signal.aborted || !coworkers.open) return;
+        status.textContent = "";
+        if (!data) {
+            people.replaceChildren(...result.map(personRow));
+            actions.hidden = false;
+        } else if (result.member) {
+            const item = personRow(result.member);
+            if (row) row.replaceWith(item);
+            else {
+                people.append(item);
+                inviteForm.reset();
+            }
+            $("#recipient").textContent = result.member.name;
+            shareLink.value = location.origin + location.pathname + "#join/" + result.token;
+            $("#share").hidden = false;
+            shareLink.focus();
+            shareLink.select();
+        } else {
+            row.remove();
+            status.textContent = "Coworker removed.";
+            $("#close-coworkers").focus();
+        }
+        if (!people.childElementCount) status.textContent = "No coworkers yet.";
+    } catch (error) {
+        if (signal.aborted || !coworkers.open) return;
+        status.textContent = "";
+        $("#people-error").textContent = error.message;
+        $("#retry-people").hidden = !!data;
+        $("#people-error").focus();
+    } finally {
+        if (!signal.aborted) actions.disabled = false;
+    }
+}
+
+$("#open-coworkers").addEventListener("click", () => {
+    if (member?.role !== "owner" || coworkers.open) return;
+    clearCoworkers();
+    coworkerRequests = new AbortController();
+    coworkers.showModal();
+    manage();
+});
+$("#close-coworkers").addEventListener("click", () => coworkers.close());
+coworkers.addEventListener("close", () => {
+    if (!coworkers.open) clearCoworkers();
+});
+$("#retry-people").addEventListener("click", () => manage());
+inviteForm.addEventListener("submit", event => {
+    event.preventDefault();
+    manage("", { name: $("#invite-name").value.trim(), role: $("#invite input:checked").value });
+});
+$("#copy").addEventListener("click", async () => {
+    const link = shareLink.value;
+    try {
+        await navigator.clipboard.writeText(link);
+        if (link === shareLink.value) $("#copy-status").textContent = "Copied.";
+    } catch {
+        if (link !== shareLink.value || !coworkers.open) return;
+        shareLink.focus();
+        shareLink.select();
+        $("#copy-status").textContent = "Link selected. Use your device’s Copy command.";
     }
 });
 
@@ -273,7 +486,10 @@ $("#back").addEventListener("click", () => {
     const active = list.querySelector("[aria-current]:not([hidden])");
     (active || $("#new")).focus();
 });
-window.addEventListener("hashchange", navigate);
+window.addEventListener("hashchange", () => {
+    if (joining || joinToken()) startup();
+    else navigate();
+});
 $("#dismiss").addEventListener("click", () => notify());
 
 function updateJump() {
@@ -383,9 +599,8 @@ async function refresh() {
     try {
         const [person, result] = await Promise.all([api("/me", undefined, signal), api("/sessions", undefined, signal)]);
         if (signal.aborted) return;
-        if (person.id !== member.id) {
-            // Another tab signed in as someone else. Nothing from the previous person may stay on screen.
-            showLogin();
+        if (person.id !== member.id || person.role !== member.role) {
+            // Another tab changed the account or its permissions.
             enter(person);
             return;
         }
@@ -393,7 +608,7 @@ async function refresh() {
         if (!selected && sessions.length) {
             renderList();
             await checkReviewAuthors(signal);
-            if (signal.aborted) return;
+            if (signal.aborted || joinToken()) return;
             selected = (sessions.find(reviewNeeded) || sessions[0]).id;
             history.replaceState(null, "", sessionHash(selected));
             if (!mobile.matches) workspace.classList.remove("show-list");
@@ -418,7 +633,6 @@ async function refresh() {
         if (!signal.aborted) renderList();
     } catch (error) {
         if (signal.aborted) return;
-        if (error.status === 401) return showLogin(error.message);
         connection(error.message);
         if (!sessions.length) setText($("#list-info"), "Sessions unavailable.");
         if (!current) placeholder("Couldn’t load sessions", "We’ll try again automatically.");
@@ -443,7 +657,6 @@ async function post(view, path, data) {
         response = await api(path, data);
     } catch (error) {
         if (started !== generation) return;
-        if (error.status === 401) return showLogin(error.message);
         notify(error.message);
     } finally {
         view.busy = false;
@@ -495,17 +708,16 @@ $("#create-form").addEventListener("submit", async event => {
         const session = await api("/sessions", { title: title.value });
         if (person !== member) return;
         title.value = "";
-        if (!dialog.open || started !== generation) return;
+        if (!dialog.open || started !== generation || joinToken()) return;
         dialog.close();
         $("#filter").value = "";
         location.hash = sessionHash(session.id);
     } catch (error) {
         if (person !== member) return;
-        if (error.status === 401) return showLogin(error.message);
         $("#create-error").textContent = error.message;
         if (!dialog.open) connection(error.message);
     } finally {
-        submit.disabled = title.readOnly = false;
+        if (person === member) submit.disabled = title.readOnly = false;
     }
 });
 

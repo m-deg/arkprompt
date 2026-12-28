@@ -9,9 +9,9 @@ import { Workflow } from "./workflow.ts";
 
 const HELP = `ArkPrompt: prompt together, review before it runs.
 
-  arkprompt init <your name>              set up this folder and print your access token
-  arkprompt invite <name> [reviewer]      add a coworker and print their access token
-  arkprompt token <name>                  replace someone's access token
+  arkprompt init <your name>              set up this folder and print your sign-in link
+  arkprompt invite <name> [reviewer]      add a coworker and print their link
+  arkprompt link <name>                   print a new link, for example for a forgotten password
   arkprompt remove <name>                 end a coworker's access
   arkprompt serve                         start the app on this computer`;
 
@@ -23,13 +23,19 @@ function openStore(): Store {
     return new Store(database);
 }
 
+/** The link opens the page where the person chooses their email and password. */
+function printLink(name: string, token: string): void {
+    const { url, port } = loadConfig(CONFIG_FILE);
+    console.log(`Link for ${name}. It works once, within 7 days:\n${url ?? `http://127.0.0.1:${port}/`}#join/${token}`);
+}
+
 function init(name: string): void {
     if (!existsSync(CONFIG_FILE)) writeFileSync(CONFIG_FILE, JSON.stringify(DEFAULT_CONFIG, null, 4) + "\n");
     const config = loadConfig(CONFIG_FILE);
     for (const folder of [config.workdir, config.agentHome]) mkdirSync(folder, { recursive: true, mode: 0o700 });
     const store = openStore();
     if (store.hasOwner()) throw new Error("This folder is already set up.");
-    console.log(`Your access token, shown once:\n${store.addMember(name, "owner")}`);
+    printLink(name, store.addMember(name, "owner"));
 }
 
 function serve(): void {
@@ -45,7 +51,7 @@ function serve(): void {
     server.on("error", error => { throw error; });
     server.on("listening", () => {
         workflow.recover();
-        console.log(`ArkPrompt is open at ${config.socket ?? `http://127.0.0.1:${config.port}`}`);
+        console.log(`ArkPrompt is open at ${config.url ?? `http://127.0.0.1:${config.port}/`}`);
     });
     if (config.socket) server.listen({ path: config.socket, readableAll: true, writableAll: true });
     else server.listen(config.port, "127.0.0.1");
@@ -55,12 +61,11 @@ const [command, name, role] = process.argv.slice(2);
 try {
     if (command === "init" && name) init(name);
     else if (command === "invite" && name && (role === undefined || role === "reviewer")) {
-        const token = openStore().addMember(name, role ?? "contributor");
-        console.log(`Access token for ${name}, shown once:\n${token}`);
-    } else if (command === "token" && name) {
-        const token = openStore().replaceToken(name);
+        printLink(name, openStore().addMember(name, role ?? "contributor"));
+    } else if (command === "link" && name) {
+        const token = openStore().newLink(name);
         if (!token) throw new Error(`No coworker named ${name}.`);
-        console.log(`New access token for ${name}, shown once:\n${token}`);
+        printLink(name, token);
     } else if (command === "remove" && name) {
         if (!openStore().removeMember(name)) throw new Error(`No coworker named ${name}.`);
         console.log(`${name} no longer has access.`);

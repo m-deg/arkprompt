@@ -5,6 +5,8 @@ export interface Config {
     port: number;
     /** A socket file to listen on instead of the port, for a proxy on this computer. */
     socket: string | null;
+    /** The address people open, for the links the commands print. Null means this computer and port. */
+    url: string | null;
     database: string;
     /** The folder agents work in. */
     workdir: string;
@@ -25,6 +27,7 @@ export const CONFIG_FILE = "arkprompt.config.json";
 export const DEFAULT_CONFIG: Config = {
     port: 4600,
     socket: null,
+    url: null,
     database: "arkprompt.db",
     workdir: "workspace",
     agentHome: "agent-home",
@@ -52,6 +55,7 @@ export function loadConfig(path: string): Config {
     const valid =
         isCount(config.port) && config.port < 65536 && isCount(config.timeoutMinutes) && isCount(config.maxParallelRuns)
         && (config.socket === null || isText(config.socket))
+        && (config.url === null || (isText(config.url) && /^https?:\/\/\S+\/$/.test(config.url)))
         && [config.database, config.workdir, config.agentHome].every(isText)
         && commands.every(command => isTextList(command) && isText(command[0])) && isTextList(config.passEnv);
     if (!valid) throw new Error(`${path} has a missing or invalid setting. Compare it with the README.`);

@@ -31,7 +31,7 @@ function setup(maxParallelRuns = 2) {
     const agents = new FakeAgents();
     const flow = new Workflow(store, agents, maxParallelRuns);
     const join = (name: string, role: Role): Member => {
-        const member = store.memberByToken(store.addMember(name, role));
+        const member = store.memberByLink(store.addMember(name, role));
         assert.ok(member);
         return member;
     };

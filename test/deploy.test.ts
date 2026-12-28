@@ -9,6 +9,7 @@ import { test, type TestContext } from "node:test";
 import { appConfig, FILES, Installer, MOUNT, ROOT, run, type Run } from "../deploy/install.ts";
 import { loadConfig } from "../src/config.ts";
 
+const LINK = "https://bigbetgroup.com/arkprompt/#join/";
 const deploy = join(import.meta.dirname, "../deploy");
 
 function setup(t: TestContext) {
@@ -17,12 +18,12 @@ function setup(t: TestContext) {
     mkdirSync(join(root, "config"));
     const output: string[] = [];
     for (const name of ["log", "error"] as const) t.mock.method(console, name, (text: string) => { output.push(text); });
-    const fake = { page: "<title>ArkPrompt</title>", fails: (_command: string[]): boolean => false, token: (name: string): string => name.padEnd(32, "x") };
+    const fake = { page: "<title>ArkPrompt</title>", fails: (_command: string[]): boolean => false, link: (name: string): string => LINK + name.padEnd(32, "x") };
     const runner: Run = (full, input) => {
         const command = full[0] === "sudo" ? full.slice(2) : full;
         if (fake.fails(command)) throw new Error("failed on purpose");
         if (command[0] === "curl") return fake.page;
-        if (command[0].endsWith("/arkprompt")) return `shown once:\n${fake.token(command[1])}\n`;
+        if (command[0].endsWith("/arkprompt")) return `shown once:\n${fake.link(command[1])}\n`;
         // Only file changes inside the temporary folder are real.
         return ["sh", "mv", "rm"].includes(command[0]) ? run(command, input) : "";
     };
@@ -36,11 +37,11 @@ function setup(t: TestContext) {
     return { root, output, fake, installer: new Installer(root, runner), release, version };
 }
 
-test("the owner's token is saved once and never shown", t => {
+test("the owner's link is saved once and never shown", t => {
     const { root, output, installer } = setup(t);
-    const file = join(root, "owner-token");
+    const file = join(root, "owner-link");
     installer.createOwner();
-    assert.equal(readFileSync(file, "utf8"), "init".padEnd(32, "x") + "\n");
+    assert.equal(readFileSync(file, "utf8"), LINK + "init".padEnd(32, "x") + "\n");
     assert.equal(statSync(file).mode & 0o777, 0o600);
     rmSync(file);
     installer.createOwner();
@@ -48,15 +49,23 @@ test("the owner's token is saved once and never shown", t => {
     assert.ok(!output.join().includes("initx"));
 });
 
-test("an interrupted owner setup gets a new token, and other text is never saved as one", t => {
+test("an interrupted owner setup gets a new link, and other text is never saved as one", t => {
     const { root, fake, installer } = setup(t);
     fake.fails = command => command[1] === "init";
-    fake.token = () => "  arkprompt serve    start the app";
-    assert.throws(() => installer.createOwner(), /did not return an access token/);
-    assert.ok(!existsSync(join(root, "owner-token")));
-    fake.token = name => name.padEnd(32, "x");
+    fake.link = () => "  arkprompt serve    start the app";
+    assert.throws(() => installer.createOwner(), /did not return a link/);
+    assert.ok(!existsSync(join(root, "owner-link")));
+    fake.link = name => LINK + name.padEnd(32, "x");
     installer.createOwner();
-    assert.equal(readFileSync(join(root, "owner-token"), "utf8"), "token".padEnd(32, "x") + "\n");
+    assert.equal(readFileSync(join(root, "owner-link"), "utf8"), LINK + "link".padEnd(32, "x") + "\n");
+});
+
+test("a server from before passwords gets a link for its owner", t => {
+    const { root, fake, installer } = setup(t);
+    writeFileSync(join(root, "config/owner-created"), "");
+    fake.fails = command => command[1] === "init";
+    installer.createOwner();
+    assert.equal(readFileSync(join(root, "owner-link"), "utf8"), LINK + "link".padEnd(32, "x") + "\n");
 });
 
 test("an update keeps the previous version", t => {
@@ -76,6 +85,23 @@ test("a version that is missing or does not start is replaced by the previous on
     fake.fails = command => command[0] === "curl" && version() === "new";
     assert.throws(() => installer.switchRelease({}), /on purpose/);
     assert.deepEqual([version(), version("release.new")], ["old", "new"]);
+});
+
+test("after a failed update the owner gets a new link, unless an earlier version gave them one", t => {
+    const { root, fake, installer, release, version } = setup(t);
+    const marker = join(root, "config/owner-invited");
+    release("release", "old");
+    const fail = (): void => {
+        rmSync(join(root, "release.new"), { recursive: true, force: true });
+        release("release.new", "new");
+        fake.fails = command => command[0] === "nginx" && version() === "new";
+        assert.throws(() => installer.switchRelease({}), /on purpose/);
+    };
+    fail();
+    assert.ok(existsSync(join(root, "owner-link")) && !existsSync(marker));
+    writeFileSync(marker, "");
+    fail();
+    assert.ok(existsSync(marker));
 });
 
 test("a failed download leaves the running version alone", t => {
@@ -141,6 +167,7 @@ test("the service, mount, website and app settings agree with the installer", t 
     const file = join(root, "arkprompt.config.json");
     writeFileSync(file, JSON.stringify(appConfig(ROOT)));
     assert.equal(loadConfig(file).database, `${ROOT}/state/arkprompt.db`);
+    assert.equal(loadConfig(file).url, LINK.slice(0, LINK.indexOf("#")));
 });
 
 const bubblewrap = existsSync("/usr/bin/bwrap") && spawnSync("bwrap", ["--ro-bind", "/", "/", "true"]).status === 0;

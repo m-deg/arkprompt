@@ -15,6 +15,8 @@ const COMMAND = "/usr/local/bin/arkprompt";
 const SOCKET = "/run/arkprompt/app.sock";
 const KEY_FILE = "/etc/arkprompt.env";
 const DATA_SIZE = "10G";
+/** Marks that the owner got a link. Servers from before passwords have "owner-created" instead, so they get one too. */
+const INVITED = "owner-invited";
 const SOURCE = join(import.meta.dirname, "..");
 /** The files this version installs outside its own folder. */
 export const FILES = {
@@ -125,14 +127,17 @@ export class Installer {
             this.sudo("rm", "-rf", previous);
             this.sudo("mv", release, previous);
         }
+        let invited = false;
         try {
             this.sudo("mv", next, release);
             for (const [name, file] of Object.entries(files)) {
                 this.sudo("sh", "-c", INSTALL, "sh", `${release}/app/${name}`, file);
             }
-            this.createOwner();
+            invited = this.createOwner();
             this.start();
         } catch (error) {
+            // The owner's link only lasts a few days, so the next attempt must make a new one.
+            if (invited) this.sudo("rm", "-f", `${this.root}/config/${INVITED}`);
             for (const file of Object.values(files)) this.sudo("sh", "-c", RESTORE, "sh", file);
             if (updating) {
                 if (existsSync(release)) this.sudo("mv", release, next);
@@ -145,22 +150,24 @@ export class Installer {
         for (const file of Object.values(files)) this.sudo("rm", "-f", `${file}.previous`, `${file}.absent`);
     }
 
-    public createOwner(): void {
-        const created = `${this.root}/config/owner-created`;
-        if (existsSync(created)) return;
+    /** Returns whether it made a sign-in link for the owner, which happens once. */
+    public createOwner(): boolean {
+        const invited = `${this.root}/config/${INVITED}`;
+        if (existsSync(invited)) return false;
         let answer: string;
         try {
             answer = this.run([COMMAND, "init", "Owner"]);
         } catch {
-            // An interrupted installation can have created the owner without saving the token.
-            answer = this.run([COMMAND, "token", "Owner"]);
+            // The owner exists already: from an interrupted installation, or from before passwords.
+            answer = this.run([COMMAND, "link", "Owner"]);
         }
-        // Keep the token out of the terminal and logs.
-        const token = answer.trim().split("\n").at(-1) ?? "";
-        if (!/^[\w-]{32}$/.test(token)) throw new Error("ArkPrompt did not return an access token for the owner.");
-        this.write(`${this.root}/owner-token`, token + "\n", "0600");
-        this.write(created, "", "0644");
-        console.log(`The owner's access token is in ${this.root}/owner-token. Read it with sudo, then delete the file.`);
+        // Keep the link out of the terminal and logs.
+        const link = answer.trim().split("\n").at(-1) ?? "";
+        if (!/^https:\S+#join\/[\w-]{32}$/.test(link)) throw new Error("ArkPrompt did not return a link for the owner.");
+        this.write(`${this.root}/owner-link`, link + "\n", "0600");
+        this.write(invited, "", "0644");
+        console.log(`The owner's sign-in link is in ${this.root}/owner-link. Read it with sudo, then delete the file.`);
+        return true;
     }
 
     private start(): void {
@@ -194,6 +201,7 @@ export function appConfig(root: string): Record<string, unknown> {
     const work = [agent, "{session}", "--permission-mode", "acceptEdits"];
     return {
         socket: SOCKET,
+        url: "https://bigbetgroup.com/arkprompt/",
         database: `${root}/state/arkprompt.db`,
         workdir: `${root}/data/workspace`,
         agentHome: `${root}/data/homes`,
