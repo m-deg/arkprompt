@@ -49,7 +49,7 @@ export class Workflow {
     }
 
     public listSessions(member: Member): SessionSummary[] {
-        return this.store.sessions(this.canReview(member) ? null : member.id);
+        return this.store.sessions().filter(session => this.canOpen(member, session));
     }
 
     public createSession(member: Member, title: unknown): Session {
@@ -58,9 +58,7 @@ export class Workflow {
 
     public visibleSession(member: Member, id: number): Session {
         const session = this.store.session(id);
-        if (!session || (!this.canReview(member) && session.createdBy.id !== member.id)) {
-            throw new UserError(404, "Session not found.");
-        }
+        if (!session || !this.canOpen(member, session)) throw new UserError(404, "Session not found.");
         return session;
     }
 
@@ -155,6 +153,11 @@ export class Workflow {
 
     private openPrompt(sessionId: number): boolean {
         return this.store.prompts(sessionId).some(prompt => !["finished", "failed"].includes(prompt.status));
+    }
+
+    /** Contributors work together with the owner in sessions either of them starts, but do not see each other's. */
+    private canOpen(member: Member, { createdBy }: Session): boolean {
+        return this.canReview(member) || createdBy.id === member.id || createdBy.role === "owner";
     }
 
     private canReview(member: Member): boolean {

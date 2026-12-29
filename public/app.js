@@ -130,7 +130,7 @@ function enter(person) {
     member = person;
     $("#gate").hidden = true;
     workspace.hidden = false;
-    $("#open-coworkers").hidden = person.role !== "owner";
+    $("#open-coworkers").hidden = $("#shared").hidden = person.role !== "owner";
     $("#initials").textContent = initials(person.name);
     $("#name").textContent = person.name;
     $("#role").textContent = person.role;
@@ -505,13 +505,25 @@ $("#jump").addEventListener("click", () => {
     scroller.focus({ preventScroll: true });
 });
 
+/** The scroll position that shows a part of the conversation from its start. */
+function startOf(node) {
+    return node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 18;
+}
+
+/** The draft someone is typing, if it is on screen. */
+function openDraft() {
+    const field = document.activeElement.closest("#thread textarea");
+    if (!field) return null;
+    const { top, bottom } = field.getBoundingClientRect();
+    const frame = scroller.getBoundingClientRect();
+    return bottom > frame.top && top < frame.bottom ? { field, top } : null;
+}
+
 function positionThread(view) {
     if (!scroller.clientHeight) return;
     const card = view.cards.get(view.latest?.id);
     const target = card?.revisions.length > 1 ? card.revisions.at(-1) : card?.node;
-    const top = target ? target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-        + scroller.scrollTop - 18 : 0;
-    scroller.scrollTop = view.scroll ?? top;
+    scroller.scrollTop = view.scroll ?? (target ? startOf(target) : 0);
     for (const [node, offset] of view.innerScroll || []) node.scrollTop = offset;
     view.innerScroll = null;
     updateJump();
@@ -520,8 +532,10 @@ function positionThread(view) {
 function paint(view, session, prompts, submitted = false) {
     const opening = view !== current;
     const oldScroll = scroller.scrollTop;
+    const atEnd = scroller.scrollHeight - scroller.clientHeight - oldScroll < 2;
+    const draft = openDraft();
     const priorKey = view.key;
-    view.update(session, prompts, submitted);
+    const added = view.update(session, prompts, submitted);
     current = view;
     const latest = view.latest;
     if (session.latestStatus === "in_review") {
@@ -557,7 +571,11 @@ function paint(view, session, prompts, submitted = false) {
     if (opening || submitted) {
         positionThread(view);
     } else if (scroller.clientHeight) {
+        // A draft stays where it is while someone types. Someone at the end sees what was added, from its start.
+        // Anyone else keeps their place.
         scroller.scrollTop = oldScroll;
+        if (draft) scroller.scrollTop += draft.field.getBoundingClientRect().top - draft.top;
+        else if (atEnd && added.length) scroller.scrollTop = Math.min(...added.map(startOf));
         updateJump();
     }
 }

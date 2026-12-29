@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CommandAgents, parseCheck } from "../src/agents.ts";
 import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
 
@@ -12,6 +13,22 @@ const node = (script: string): string[] => [process.execPath, "-e", script, "{se
 const agents = (changes: Partial<Config>): CommandAgents =>
     new CommandAgents({ ...DEFAULT_CONFIG, workdir: folder, agentHome: folder, passEnv: [], ...changes });
 const request = { agentSessionId: "abc", body: "$(touch hacked); hello", resume: false };
+
+/** Waits for something that takes longer on a busy computer. */
+async function until(ready: () => boolean): Promise<void> {
+    for (let tries = 0; !ready(); tries++) {
+        assert.ok(tries < 1000, "It took too long.");
+        await sleep(20);
+    }
+}
+
+function isRunning(pid: number): boolean {
+    try {
+        return process.kill(pid, 0);
+    } catch {
+        return false;
+    }
+}
 
 test("the prompt is passed as text, never through a shell", async () => {
     const command = node("process.stdin.on('data', d => console.log(process.argv[1], String(d)))");
@@ -44,16 +61,16 @@ test("a run past its time limit is stopped", async () => {
 
 test("closing ArkPrompt stops running agents and what they started", async () => {
     const child = "const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], "
-        + "{ stdio: 'inherit' }); console.log(c.pid); setTimeout(() => {}, 60000)";
+        + "{ stdio: 'inherit' }); require('fs').writeFileSync('started', String(c.pid)); setTimeout(() => {}, 60000)";
+    const started = join(folder, "started");
     const running = agents({ startCommand: node(child) });
     const result = running.run(request);
-    await new Promise(resolve => setTimeout(resolve, 400));
+    await until(() => existsSync(started) && readFileSync(started, "utf8") !== "");
+    const pid = Number(readFileSync(started, "utf8"));
+    assert.ok(isRunning(pid));
     running.stopAll();
-    const { ok, output } = await result;
-    assert.equal(ok, false);
-    assert.match(output, /^\d+$/);
-    await new Promise(resolve => setTimeout(resolve, 100));
-    assert.throws(() => process.kill(Number(output), 0));
+    assert.equal((await result).ok, false);
+    await until(() => !isRunning(pid));
 });
 
 test("only a well-formed answer counts as a check", () => {

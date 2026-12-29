@@ -182,13 +182,12 @@ export class Store {
         return row ? this.toSession(row) : null;
     }
 
-    public sessions(memberId: number | null): SessionSummary[] {
+    public sessions(): SessionSummary[] {
         return this.all(
             `SELECT s.*,
                 (SELECT status FROM prompts WHERE session_id = s.id ORDER BY id DESC LIMIT 1) AS latest_status,
                 (SELECT count(*) FROM prompts WHERE session_id = s.id AND status = 'in_review') AS needs_review
-             FROM sessions s WHERE ? IS NULL OR s.member_id = ? ORDER BY s.done, s.id DESC`,
-            memberId, memberId
+             FROM sessions s ORDER BY s.done, s.id DESC`
         ).map(row => ({
             ...this.toSession(row), latestStatus: row.latest_status, needsReview: row.needs_review,
         }));

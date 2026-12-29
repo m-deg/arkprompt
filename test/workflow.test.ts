@@ -102,8 +102,31 @@ test("contributors cannot approve, and reviewers cannot approve their own prompt
     assert.equal(agents.runs.length, 1);
 });
 
-test("contributors only see their own sessions", async () => {
-    const { flow, owner, author, other } = setup();
+test("the owner and a contributor work together in a session the owner started", async () => {
+    const { flow, agents, owner, author } = setup();
+    const session = flow.createSession(owner, "Shared");
+    assert.deepEqual(flow.listSessions(author).map(item => item.id), [session.id]);
+    const prompt = flow.submit(author, session.id, "draft");
+    await flow.idle();
+    flow.requestChanges(owner, prompt.id, 1, "Say more.");
+    flow.revise(author, prompt.id, "better");
+    await flow.idle();
+    assert.throws(() => flow.approve(author, prompt.id, 2), status(403));
+    flow.approve(owner, prompt.id, 2);
+    await flow.idle();
+    assert.deepEqual(agents.runs.map(run => run.body), ["better"]);
+    assert.equal(flow.listPrompts(author, session.id)[0].output, "done");
+    const owners = flow.submit(owner, session.id, "the owner's own");
+    await flow.idle();
+    assert.throws(() => flow.approve(author, owners.id, 1), status(403));
+    assert.throws(() => flow.requestChanges(author, owners.id, 1, "no"), status(403));
+    assert.equal(flow.listPrompts(author, session.id)[1].status, "in_review");
+});
+
+test("contributors do not see each other's sessions or a reviewer's", async () => {
+    const { flow, owner, reviewer, author, other } = setup();
+    const reviewers = flow.createSession(reviewer, "Reviewer's");
+    assert.throws(() => flow.listPrompts(other, reviewers.id), status(404));
     const session = flow.createSession(author, "Private");
     const prompt = flow.submit(author, session.id, "x");
     await flow.idle();

@@ -60,16 +60,21 @@ class PromptCard {
         this.noteCount = 0;
     }
 
+    /** Returns the entries this added. */
     update(prompt) {
+        const added = [];
         this.status.className = "status " + prompt.status;
         setText(this.status, statusLabels[prompt.status]);
         for (let i = this.revisions.length; i < prompt.revisions.length; i++) {
             const node = revisionView(prompt.revisions[i], prompt.revisions[i - 1]);
             this.revisions.push(node);
             this.node.append(node);
+            added.push(node);
         }
         for (const note of prompt.notes.slice(this.noteCount)) {
-            this.revisions[note.revision - 1].append(noteView(note));
+            const node = noteView(note);
+            this.revisions[note.revision - 1].append(node);
+            added.push(node);
             this.noteCount++;
         }
         if (prompt.approvedRevision !== null) {
@@ -78,7 +83,9 @@ class PromptCard {
         if (closed(prompt) && !this.output) {
             this.output = outputView(prompt);
             this.node.append(this.output);
+            added.push(this.output);
         }
+        return added;
     }
 }
 
@@ -155,7 +162,9 @@ export class Conversation {
         this.busy = false;
     }
 
+    /** Returns the entries this added. */
     update(session, prompts, submitted = false) {
+        const added = [];
         this.session = session;
         this.prompts = prompts;
         this.latest = prompts.at(-1);
@@ -164,13 +173,14 @@ export class Conversation {
                 const card = new PromptCard(index + 1);
                 this.cards.set(prompt.id, card);
                 this.history.append(card.node);
+                added.push(card.node);
             }
-            this.cards.get(prompt.id).update(prompt);
+            added.push(...this.cards.get(prompt.id).update(prompt));
         }
 
         const p = this.latest;
         const key = session.done ? "done" : closed(p) ? "new" : [p.id, p.revisions.at(-1).number, p.status].join("/");
-        if (key === this.key && !submitted) return;
+        if (key === this.key && !submitted) return added;
 
         // Someone else can finish a review or submit while this tab is typing.
         // Retire that exact form in place, never rebind it to a new revision.
@@ -187,6 +197,7 @@ export class Conversation {
         this.actions = element("section", "actions");
         this.root.append(this.actions);
         this.renderActions(this.actions, p);
+        return added;
     }
 
     retire() {

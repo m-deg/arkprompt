@@ -7,7 +7,7 @@ This is an early version. Try it on a machine you can afford to reset.
 
 ## How it works
 
-1. A coworker opens a session for a piece of work and writes a prompt.
+1. You or a coworker opens a session for a piece of work, and the coworker writes a prompt.
 2. An agent reads the prompt and says whether it looks risky. This is advice. It can never approve anything.
 3. You approve the prompt, edit and approve it, or ask for changes. It goes back and forth until it is right.
 4. The approved text runs and everyone in the session sees the result. The next prompt continues the conversation.
@@ -61,7 +61,8 @@ example `"--permission-mode", "acceptEdits"`.
 - Agents receive the API key named in `passEnv`, so an approved prompt could reveal it. Use a key with a spending limit.
 - The checking agent can be wrong or be fooled. Read what you approve.
 - All sessions share `workdir`, so parallel sessions can edit the same files.
-- Coworkers see the output of their own sessions.
+- Contributors see everything in the sessions they start and in the ones you start, but not each other's. Reviewers see
+  every session.
 - Emails are not verified. Whoever opens a link first gets that person's access, so send links privately.
 
 ## This repository's own server

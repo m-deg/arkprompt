@@ -423,6 +423,7 @@ dialog::backdrop { background: #10264855; }
 dialog h2 { font: 400 1.875rem/1.2 var(--serif); letter-spacing: -0.03em; }
 dialog .row { margin-bottom: 1.5rem; }
 dialog .buttons { margin-top: 1.3rem; }
+#shared { margin-top: 0.65rem; }
 
 #coworkers { width: min(36rem, 100% - 2rem); overflow-wrap: anywhere; }
 #coworkers .row { margin-bottom: 0.65rem; }
