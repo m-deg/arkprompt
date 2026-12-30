@@ -568,14 +568,16 @@ function paint(view, session, prompts, submitted = false) {
     }
 
     if (submitted) view.scroll = null;
-    if (opening || submitted) {
+    if (opening) {
         positionThread(view);
     } else if (scroller.clientHeight) {
-        // A draft stays where it is while someone types. Someone at the end sees what was added, from its start.
-        // Anyone else keeps their place.
+        // Whoever just sent something is at the end, where the next entry appears. A draft stays where it is while
+        // someone types. Someone at the end stays there, or sees what was added from its start. Anyone else keeps
+        // their place.
         scroller.scrollTop = oldScroll;
-        if (draft) scroller.scrollTop += draft.field.getBoundingClientRect().top - draft.top;
-        else if (atEnd && added.length) scroller.scrollTop = Math.min(...added.map(startOf));
+        if (submitted) scroller.scrollTop = scroller.scrollHeight;
+        else if (draft) scroller.scrollTop += draft.field.getBoundingClientRect().top - draft.top;
+        else if (atEnd) scroller.scrollTop = added.length ? Math.min(...added.map(startOf)) : scroller.scrollHeight;
         updateJump();
     }
 }

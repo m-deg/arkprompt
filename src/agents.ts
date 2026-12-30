@@ -5,6 +5,8 @@ import type { Agents } from "./workflow.ts";
 
 const OUTPUT_LIMIT = 200_000;
 const CHECK_TIMEOUT_MS = 120_000;
+/** A variable with such a name holds a secret, which is taken out of everything an agent prints. */
+const SECRET_NAME = /(KEY|TOKEN|SECRET|PASSWORD)$/i;
 
 const CHECK_INSTRUCTIONS = `You are a security reviewer. A coworker wants to send the prompt below to a coding agent
 that runs on someone else's computer. Decide whether it could expose secrets or private data, damage files or systems,
@@ -30,13 +32,15 @@ export class CommandAgents implements Agents {
         const input = `${CHECK_INSTRUCTIONS}\n\nPrompt to assess, as a JSON string:\n${JSON.stringify(body)}\n`;
         const result = await this.execute(this.config.checkCommand, input, CHECK_TIMEOUT_MS);
         if (!result.ok) throw new Error("The checking agent failed.");
-        return parseCheck(result.output);
+        const { verdict, text } = parseCheck(result.output);
+        return { verdict, text: this.withoutSecrets(text) };
     }
 
-    public run(request: RunRequest): Promise<RunResult> {
+    public async run(request: RunRequest): Promise<RunResult> {
         const template = request.resume ? this.config.resumeCommand : this.config.startCommand;
         const command = template.map(part => part.replaceAll("{session}", request.agentSessionId));
-        return this.execute(command, request.body, this.config.timeoutMinutes * 60_000);
+        const { ok, output } = await this.execute(command, request.body, this.config.timeoutMinutes * 60_000);
+        return { ok, output: this.withoutSecrets(output) };
     }
 
     private environment(): NodeJS.ProcessEnv {
@@ -49,6 +53,18 @@ export class CommandAgents implements Agents {
         return environment;
     }
 
+    /**
+     * An agent that prints a secret it was handed does not get to show it to everyone in the session. This runs on
+     * what leaves the class, after an answer was read, because text can spell a secret in a way that reading undoes.
+     */
+    private withoutSecrets(text: string): string {
+        for (const name of this.config.passEnv) {
+            const secret = process.env[name];
+            if (secret && SECRET_NAME.test(name)) text = text.replaceAll(secret, "[hidden]");
+        }
+        return text;
+    }
+
     private async execute(command: string[], input: string, timeoutMs: number): Promise<RunResult> {
         const environment = this.environment();
         return new Promise(resolve => {
@@ -59,9 +75,13 @@ export class CommandAgents implements Agents {
             const group = child.pid;
             if (group) this.groups.add(group);
             let output = "";
+            let answer = "";
             let timedOut = false;
             const collect = (chunk: string): void => { output = (output + chunk).slice(-OUTPUT_LIMIT); };
-            child.stdout.setEncoding("utf8").on("data", collect);
+            child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+                answer = (answer + chunk).slice(-OUTPUT_LIMIT);
+                collect(chunk);
+            });
             child.stderr.setEncoding("utf8").on("data", collect);
             const timer = setTimeout(() => {
                 timedOut = true;
@@ -75,7 +95,9 @@ export class CommandAgents implements Agents {
                 clearTimeout(timer);
                 if (group) this.groups.delete(group);
                 if (timedOut) output += "\nStopped: the time limit was reached.";
-                resolve({ ok: code === 0 && !timedOut, output: output.trim() });
+                const ok = code === 0 && !timedOut;
+                // Agents print warnings next to their answer. Those only matter when it failed or said nothing else.
+                resolve({ ok, output: ((ok && answer.trim()) || output).trim() });
             });
             // An agent may exit without reading its input; the exit code already reports that.
             child.stdin.on("error", () => undefined);

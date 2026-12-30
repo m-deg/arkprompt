@@ -9,7 +9,8 @@ RequiresMountsFor=/datadrive/arkprompt/data
 User=arkprompt
 WorkingDirectory=/datadrive/arkprompt/config
 ExecStart=/datadrive/arkprompt/release/bin/node /datadrive/arkprompt/release/app/src/cli.ts serve
-# The agents' API key. Without it the app works, but checks and runs report that the key is missing.
+# The agents' API key and its provider, saved by deploy/set-key.sh. Without them the app works, but checks and runs
+# report that the key is missing.
 EnvironmentFile=-/etc/arkprompt.env
 RuntimeDirectory=arkprompt
 Restart=always

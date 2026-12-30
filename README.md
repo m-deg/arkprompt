@@ -43,13 +43,17 @@ it removes the folder from the address and limits cookies to it (in Nginx, `prox
 | `agentHome` | A separate home folder for agents, so they do not use your own sign-ins or settings |
 | `startCommand`, `resumeCommand` | Commands for a session's first and later prompts. The prompt arrives on standard input and `{session}` becomes the conversation ID |
 | `checkCommand` | The checking agent. It must answer with `{"verdict":"clear" or "concern","text":"..."}` |
-| `passEnv` | The environment variables agents receive besides `PATH`, `HOME` and `LANG` |
+| `passEnv` | The environment variables agents receive besides `PATH`, `HOME` and `LANG`. A run stops if one is not set |
 | `timeoutMinutes`, `maxParallelRuns` | Limits for each run, and for runs and for checks at the same time |
 | `port`, `database` | Where the app listens and keeps its data |
 | `url` | The address people open, ending in `/`, for the links the commands print |
 | `socket` | A socket file to listen on instead of the port, for a proxy on the same computer |
 
 Your provider's terms decide which accounts may run other people's prompts. An API key is the safe choice for a team.
+
+Claude Code also works with other providers that offer Anthropic's API, such as DeepSeek. Put that provider's key in
+`ANTHROPIC_API_KEY`, set the other variables its guide for Claude Code lists, and add their names to `passEnv`. A run
+then stops when one of them is missing, instead of sending the key to Anthropic.
 
 By default Claude Code runs without permission to change files. Add the permissions you want to both commands, for
 example `"--permission-mode", "acceptEdits"`.
@@ -58,7 +62,10 @@ example `"--permission-mode", "acceptEdits"`.
 
 - **ArkPrompt is not a sandbox.** An approved prompt runs with your user's rights and can read any file you can. Run
   ArkPrompt as a separate user, or in a container or virtual machine, when you work with people you do not fully trust.
-- Agents receive the API key named in `passEnv`, so an approved prompt could reveal it. Use a key with a spending limit.
+- Agents receive the API key named in `passEnv`, so an approved prompt could reveal it. ArkPrompt takes the value of
+  every `passEnv` variable whose name ends in KEY, TOKEN, SECRET or PASSWORD out of what agents print. That stops
+  accidents, not a prompt that disguises the key or sends it elsewhere. Use a key with a spending limit.
+- Prompts, and the files an agent reads, go to the provider whose key you use.
 - The checking agent can be wrong or be fooled. Read what you approve.
 - All sessions share `workdir`, so parallel sessions can edit the same files.
 - Contributors see everything in the sessions they start and in the ones you start, but not each other's. Reviewers see
@@ -72,8 +79,13 @@ Debian server with Nginx, Node.js, Git and bubblewrap. Nothing else is needed. O
 
 ```sh
 git pull && node deploy/install.ts     # installs or updates; puts the previous version back if the new one fails
-deploy/set-key.sh                      # asks for the agents' API key and restarts the app
+deploy/set-key.sh                      # asks for the agents' Anthropic API key and restarts the app
+deploy/set-key.sh deepseek             # or for a DeepSeek key: agents then use the models in deploy/deepseek.env
 ```
+
+A session's agent stays with the provider it started with, so its conversation is never sent to another one. After
+changing the provider, start new sessions: in an earlier session new prompts are still checked, by the new provider,
+but do not run.
 
 An update restarts the app, which stops runs in progress. Nginx must load `/etc/nginx/conf.d/*.project`.
 

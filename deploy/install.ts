@@ -210,6 +210,8 @@ export function appConfig(root: string): Record<string, unknown> {
         startCommand: [...work, "--session-id", "{session}"],
         resumeCommand: [...work, "--resume", "{session}"],
         checkCommand: [agent, "check", "--tools", ""],
+        // What deploy/set-key.sh saves. agent.sh turns them into what Claude Code needs for that provider.
+        passEnv: ["ARKPROMPT_KEY", "ARKPROMPT_PROVIDER"],
         maxParallelRuns: 2,
     };
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
     chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync,
 } from "node:fs";
@@ -7,7 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { appConfig, FILES, Installer, MOUNT, ROOT, run, type Run } from "../deploy/install.ts";
-import { loadConfig } from "../src/config.ts";
+import { CommandAgents } from "../src/agents.ts";
+import { DEFAULT_CONFIG, loadConfig } from "../src/config.ts";
 
 const LINK = "https://bigbetgroup.com/arkprompt/#join/";
 const deploy = join(import.meta.dirname, "../deploy");
@@ -183,24 +184,121 @@ test("the service, mount, website and app settings agree with the installer", t 
     assert.equal(loadConfig(file).url, LINK.slice(0, LINK.indexOf("#")));
 });
 
-const bubblewrap = existsSync("/usr/bin/bwrap") && spawnSync("bwrap", ["--ro-bind", "/", "/", "true"]).status === 0;
-test("an agent sees only its own conversation and the workspace", { skip: !bubblewrap }, t => {
+test("a key is saved with its provider, and both reach the agent command through the installed settings", async t => {
     const { root } = setup(t);
-    for (const name of ["release/bin", "data/homes/other", "data/workspace", "state"]) mkdirSync(join(root, name), { recursive: true });
+    const [saved, commands] = [join(root, "saved"), join(root, "commands")];
+    // Stands in for sudo: notes every command, and keeps what would become the key file.
+    const sudo = `#!/bin/sh\necho "$*" >> ${commands}\nif [ "$1" = sh ]; then cat > ${saved}; fi\n`;
+    writeFileSync(join(root, "sudo"), sudo);
+    chmodSync(join(root, "sudo"), 0o755);
+    const save = (key: string, ...provider: string[]) => spawnSync(join(deploy, "set-key.sh"), provider,
+        { input: key, encoding: "utf8", env: { PATH: `${root}:${process.env.PATH}` } });
+
+    const keys = [["anthropic", "sk-first\n", "sk-first"], ["deepseek", "  sk-second", "sk-second"]];
+    for (const [provider, typed, key] of keys) {
+        const result = provider === "anthropic" ? save(typed) : save(typed, provider);
+        assert.equal(result.status, 0);
+        assert.ok(!(result.stdout + result.stderr).includes(key));
+        assert.equal(readFileSync(saved, "utf8"), `ARKPROMPT_PROVIDER=${provider}\nARKPROMPT_KEY=${key}\n`);
+    }
+    // An empty provider is a mistake in whatever called this, never a wish for Anthropic.
+    const refused = [["", "deepseek", 1], ["sk-third", "another", 2], ["sk-third", "", 2]] as const;
+    for (const [key, provider, status] of refused) {
+        assert.equal(save(key, provider).status, status);
+        assert.match(readFileSync(saved, "utf8"), /=sk-second\n$/);
+    }
+    // The key is handed over as input, so it never shows in a list of running commands.
+    const ran = readFileSync(commands, "utf8").trim().split("\n");
+    assert.ok(!ran.join().includes("sk-"));
+    assert.deepEqual(ran.filter(line => !line.startsWith("sh -c ")), Array(2).fill("systemctl restart arkprompt"));
+
+    // The service gets the saved lines as its environment, and the installed settings pass on exactly those.
+    const service = Object.fromEntries(readFileSync(saved, "utf8").trim().split("\n").map(line => line.split("=")));
+    Object.assign(process.env, service);
+    t.after(() => { for (const name of Object.keys(service)) delete process.env[name]; });
+    const settings = join(root, "arkprompt.config.json");
+    writeFileSync(settings, JSON.stringify(appConfig(ROOT)));
+    // What an agent prints never shows a key, so this one reports each value in another form.
+    const show = [process.execPath, "-e", `console.log(JSON.stringify(
+        Object.entries(process.env).map(([name, value]) => [name, Buffer.from(value).toString("hex")])))`];
+    const agents = new CommandAgents({ ...loadConfig(settings), workdir: root, agentHome: root, startCommand: show });
+    const { output } = await agents.run({ agentSessionId: "one", body: "", resume: false });
+    const received = (JSON.parse(output) as [string, string][])
+        .filter(([name]) => /^(ARKPROMPT|ANTHROPIC|CLAUDE)/.test(name))
+        .map(([name, value]) => [name, Buffer.from(value, "hex").toString()]);
+    assert.deepEqual(Object.fromEntries(received), service);
+
+    // If the version before this one is put back, it finds no key under Anthropic's name to send anywhere.
+    const anthropic = process.env.ANTHROPIC_API_KEY;
+    delete process.env.ANTHROPIC_API_KEY;
+    t.after(() => { if (anthropic) process.env.ANTHROPIC_API_KEY = anthropic; });
+    const earlier = new CommandAgents({ ...loadConfig(settings), passEnv: DEFAULT_CONFIG.passEnv, startCommand: show });
+    await assert.rejects(earlier.run({ agentSessionId: "one", body: "", resume: false }), /Set ANTHROPIC_API_KEY/);
+});
+
+const bubblewrap = existsSync("/usr/bin/bwrap") && spawnSync("bwrap", ["--ro-bind", "/", "/", "true"]).status === 0;
+
+/** The folders of an installed version, with a script in place of Claude Code. Returns how to start an agent. */
+function sandbox(root: string, claude: string): (provider: string, ...args: string[]) => SpawnSyncReturns<string> {
+    for (const name of ["release/bin", "release/app/deploy", "data/homes/other", "data/workspace", "state"]) {
+        mkdirSync(join(root, name), { recursive: true });
+    }
     writeFileSync(join(root, "state/arkprompt.db"), "members");
     writeFileSync(join(root, "release/resolv.conf"), "");
     writeFileSync(join(root, "data/workspace/task"), "");
-    const agent = join(root, "release/agent.sh");
-    copyFileSync(join(deploy, "agent.sh"), agent);
-    writeFileSync(join(root, "release/bin/claude"), `#!/bin/sh
-ls "$HOME"; echo "in $PWD:"; ls /workspace 2>&1; echo mark > "$HOME/mark"
-ls ${root} /home /datadrive /etc/passwd /run 2>/dev/null; echo "args $*"
-`);
+    for (const name of ["agent.sh", "app/deploy/deepseek.env"]) {
+        copyFileSync(join(deploy, name.split("/").at(-1)!), join(root, "release", name));
+    }
+    writeFileSync(join(root, "release/bin/claude"), `#!/bin/sh\n${claude}\n`);
     chmodSync(join(root, "release/bin/claude"), 0o755);
-    const start = (...args: string[]): string => execFileSync(agent, args, { encoding: "utf8" });
+    return (provider, ...args) => spawnSync(join(root, "release/agent.sh"), args, {
+        encoding: "utf8", env: { PATH: process.env.PATH, ARKPROMPT_PROVIDER: provider, ARKPROMPT_KEY: "sk-test" },
+    });
+}
+
+test("an agent sees only its own conversation and the workspace", { skip: !bubblewrap }, t => {
+    const { root } = setup(t);
+    const agent = sandbox(root, `ls "$HOME"; echo "in $PWD:"; ls /workspace 2>&1; echo mark > "$HOME/mark"
+ls ${root} /home /datadrive /etc/passwd /run 2>/dev/null; echo "args $*"`);
+    const start = (...args: string[]) => agent("anthropic", ...args).stdout;
     assert.equal(start("one", "--resume", "one"),
         "in /workspace:\ntask\n/home:\nagent\nargs -p --bare --setting-sources user --strict-mcp-config --resume one\n");
     assert.match(start("one"), /^mark\nin/);
     assert.match(start("two"), /^in/);
     for (let time = 0; time < 2; time++) assert.match(start("check"), /^in \/home\/agent:\nls: cannot access/);
+});
+
+test("an agent gets the saved key, and DeepSeek's address and models only with it", { skip: !bubblewrap }, t => {
+    const { root } = setup(t);
+    const agent = sandbox(root, 'env | grep -E "^(ANTHROPIC|ARKPROMPT|CLAUDE)" | sort');
+    // Claude Code is told that the address and the key come from here, so a setting left in a home cannot change them.
+    const always = ["ANTHROPIC_API_KEY=sk-test", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1"];
+    assert.equal(agent("anthropic", "check").stdout, always.join("\n") + "\n");
+    const settings: string[] = readFileSync(join(deploy, "deepseek.env"), "utf8").match(/^\w+=.*$/gm) ?? [];
+    assert.ok(settings.includes("ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic"));
+    // Where one of these is missing, Claude Code asks for a Claude model, and DeepSeek picks one of its own for that.
+    const uses = ["ANTHROPIC", "ANTHROPIC_DEFAULT_OPUS", "ANTHROPIC_DEFAULT_SONNET", "ANTHROPIC_DEFAULT_HAIKU"];
+    for (const use of [...uses, "CLAUDE_CODE_SUBAGENT"]) {
+        assert.ok(settings.some(line => line.startsWith(`${use}_MODEL=deepseek-`)), use);
+    }
+    assert.equal(agent("deepseek", "one").stdout, [...always, ...settings].sort().join("\n") + "\n");
+    // A conversation stays with the provider it started with. A check has no conversation to keep.
+    const moved = agent("anthropic", "one");
+    assert.deepEqual([moved.status, moved.stdout], [1, ""]);
+    assert.match(moved.stderr, /started with deepseek\. Start a new session to use anthropic/);
+    assert.equal(agent("anthropic", "two").stdout, always.join("\n") + "\n");
+    // Without DeepSeek's address the key would go to Anthropic, so the agent must not start.
+    const file = join(root, "release/app/deploy/deepseek.env");
+    const unreadable = (): void => { writeFileSync(file, "ANTHROPIC_BASE_URL=x\n"); chmodSync(file, 0); };
+    // Whoever runs as root can read every file, so that case only counts for an ordinary user.
+    const damages = [() => writeFileSync(file, ""), () => rmSync(file), ...(process.getuid?.() ? [unreadable] : [])];
+    for (const damage of damages) {
+        damage();
+        const incomplete = agent("deepseek", "one");
+        assert.notEqual(incomplete.status, 0);
+        assert.equal(incomplete.stdout, "");
+    }
+    const unknown = agent("another", "one");
+    assert.deepEqual([unknown.status, unknown.stdout], [1, ""]);
+    assert.match(unknown.stderr, /set-key\.sh/);
 });

@@ -52,6 +52,37 @@ test("failures and missing programs are reported", async () => {
     assert.equal((await agents({ startCommand: ["arkprompt-no-such-program"] }).run(request)).ok, false);
 });
 
+test("an agent's warnings stay out of its answer, and are shown when it fails or says nothing else", async () => {
+    const warns = (then: string): string[] => node(`console.error('unknown model'); ${then}`);
+    const answered = await agents({ startCommand: warns("console.log('answer')") }).run(request);
+    assert.deepEqual(answered, { ok: true, output: "answer" });
+    assert.deepEqual(await agents({ startCommand: warns("") }).run(request), { ok: true, output: "unknown model" });
+    const failed = await agents({ startCommand: warns("console.log('half'); process.exitCode = 1") }).run(request);
+    assert.equal(failed.ok, false);
+    assert.match(failed.output, /unknown model/);
+    assert.match(failed.output, /half/);
+    const verdict = { verdict: "clear", text: "Only reads a file." };
+    const check = warns(`console.log(${JSON.stringify(JSON.stringify(verdict))})`);
+    assert.deepEqual(await agents({ checkCommand: check }).check(request.body), verdict);
+});
+
+test("a secret an agent was handed is taken out of what it printed, whether it worked or failed", async t => {
+    const passEnv = ["ARKPROMPT_TEST_KEY", "ARKPROMPT_TEST_PROVIDER"];
+    Object.assign(process.env, { ARKPROMPT_TEST_KEY: "sk-test-secret", ARKPROMPT_TEST_PROVIDER: "deepseek" });
+    t.after(() => { for (const name of passEnv) delete process.env[name]; });
+    const shows = (stream: "log" | "error", code: number): string[] => node(`process.exitCode = ${code};
+        console.${stream}(process.env.ARKPROMPT_TEST_KEY, "for", process.env.ARKPROMPT_TEST_PROVIDER)`);
+    const worked = await agents({ passEnv, startCommand: shows("log", 0) }).run(request);
+    assert.deepEqual(worked, { ok: true, output: "[hidden] for deepseek" });
+    const failed = await agents({ passEnv, startCommand: shows("error", 1) }).run(request);
+    assert.deepEqual(failed, { ok: false, output: "[hidden] for deepseek" });
+    // A checking agent's answer is JSON, which can spell the same characters another way.
+    const spelled = node(String.raw`console.log('{"verdict":"clear","text":"It is '
+        + process.env.ARKPROMPT_TEST_KEY.replaceAll("-", "\\u002d") + '"}')`);
+    assert.deepEqual(await agents({ passEnv, checkCommand: spelled }).check(request.body),
+        { verdict: "clear", text: "It is [hidden]" });
+});
+
 test("a run past its time limit is stopped", async () => {
     const slow = agents({ startCommand: node("setTimeout(() => {}, 60000)"), timeoutMinutes: 0.005 });
     const result = await slow.run(request);
