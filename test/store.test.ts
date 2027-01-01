@@ -7,6 +7,29 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { Store } from "../src/store.ts";
 
+test("migration leaves earlier conversations unassigned and preserves new provider bindings across restarts", t => {
+    const folder = mkdtempSync(join(tmpdir(), "arkprompt-upgrade-"));
+    t.after(() => rmSync(folder, { recursive: true, force: true }));
+    const file = join(folder, "sessions.db");
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE sessions (
+        id INTEGER PRIMARY KEY, title TEXT NOT NULL, agent_session_id TEXT NOT NULL UNIQUE,
+        member_id INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0,
+        agent_started INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL);
+        INSERT INTO sessions VALUES (1, 'Archive', 'prior', 1, 1, 1, '2025-01-01');`);
+    old.close();
+    const store = new Store(file);
+    store.addMember("Owner", "owner");
+    const id = store.addSession("Current", 1, "deepseek");
+    store.renewAgentSession(id);
+    store.close();
+    const again = new Store(file);
+    t.after(() => again.close());
+    assert.equal(again.session(1)?.title, "Archive");
+    assert.equal(again.sessionProvider(1), null);
+    assert.equal(again.sessionProvider(id), "deepseek");
+});
+
 test("a database from the first version keeps its people and history, and still opens in that version", t => {
     const folder = mkdtempSync(join(tmpdir(), "arkprompt-store-"));
     t.after(() => rmSync(folder, { recursive: true, force: true }));

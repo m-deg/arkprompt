@@ -246,7 +246,8 @@ function sandbox(root: string, claude: string): (provider: string, ...args: stri
     writeFileSync(join(root, "state/arkprompt.db"), "members");
     writeFileSync(join(root, "release/resolv.conf"), "");
     writeFileSync(join(root, "data/workspace/task"), "");
-    for (const name of ["agent.sh", "app/deploy/deepseek.env"]) {
+    copyFileSync(process.execPath, join(root, "release/bin/node"));
+    for (const name of ["agent.sh", "app/deploy/deepseek.env", "app/deploy/relay.ts"]) {
         copyFileSync(join(deploy, name.split("/").at(-1)!), join(root, "release", name));
     }
     writeFileSync(join(root, "release/bin/claude"), `#!/bin/sh\n${claude}\n`);
@@ -262,17 +263,30 @@ test("an agent sees only its own conversation and the workspace", { skip: !bubbl
 ls ${root} /home /datadrive /etc/passwd /run 2>/dev/null; echo "args $*"`);
     const start = (...args: string[]) => agent("anthropic", ...args).stdout;
     assert.equal(start("one", "--resume", "one"),
-        "in /workspace:\ntask\n/home:\nagent\nargs -p --bare --setting-sources user --strict-mcp-config --resume one\n");
+        "in /workspace:\ntask\n/home:\nagent\nargs -p --bare --setting-sources  --strict-mcp-config --resume one\n");
     assert.match(start("one"), /^mark\nin/);
     assert.match(start("two"), /^in/);
     for (let time = 0; time < 2; time++) assert.match(start("check"), /^in \/home\/agent:\nls: cannot access/);
 });
 
-test("an agent gets the saved key, and DeepSeek's address and models only with it", { skip: !bubblewrap }, t => {
+test("the sandbox never receives the provider credential, even in a check", { skip: !bubblewrap }, t => {
+    const { root } = setup(t);
+    const agent = sandbox(root, 'test -S /model.sock && echo socket; env; cat /proc/self/environ');
+    for (const id of ["check", "one"]) {
+        const result = agent("deepseek", id);
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stdout, /sk-test|ARKPROMPT_KEY/);
+        assert.match(result.stdout, /^socket\n/);
+    }
+});
+
+test("an agent gets only the local socket and its provider's models", { skip: !bubblewrap }, t => {
     const { root } = setup(t);
     const agent = sandbox(root, 'env | grep -E "^(ANTHROPIC|ARKPROMPT|CLAUDE)" | sort');
     // Claude Code is told that the address and the key come from here, so a setting left in a home cannot change them.
-    const always = ["ANTHROPIC_API_KEY=sk-test", "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1"];
+    const always = ["ANTHROPIC_API_KEY=local-relay", "ANTHROPIC_BASE_URL=http://127.0.0.1:1",
+        "ANTHROPIC_UNIX_SOCKET=/model.sock", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+        "CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST=1"];
     assert.equal(agent("anthropic", "check").stdout, always.join("\n") + "\n");
     const settings: string[] = readFileSync(join(deploy, "deepseek.env"), "utf8").match(/^\w+=.*$/gm) ?? [];
     assert.ok(settings.includes("ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic"));
@@ -281,12 +295,14 @@ test("an agent gets the saved key, and DeepSeek's address and models only with i
     for (const use of [...uses, "CLAUDE_CODE_SUBAGENT"]) {
         assert.ok(settings.some(line => line.startsWith(`${use}_MODEL=deepseek-`)), use);
     }
-    assert.equal(agent("deepseek", "one").stdout, [...always, ...settings].sort().join("\n") + "\n");
+    const models = settings.filter(line => !line.startsWith("ANTHROPIC_BASE_URL="));
+    assert.equal(agent("deepseek", "one").stdout, [...always, ...models].sort().join("\n") + "\n");
     // A conversation stays with the provider it started with. A check has no conversation to keep.
     const moved = agent("anthropic", "one");
     assert.deepEqual([moved.status, moved.stdout], [1, ""]);
     assert.match(moved.stderr, /started with deepseek\. Start a new session to use anthropic/);
     assert.equal(agent("anthropic", "two").stdout, always.join("\n") + "\n");
+    assert.notEqual(agent("anthropic", "other").status, 0);
     // Without DeepSeek's address the key would go to Anthropic, so the agent must not start.
     const file = join(root, "release/app/deploy/deepseek.env");
     const unreadable = (): void => { writeFileSync(file, "ANTHROPIC_BASE_URL=x\n"); chmodSync(file, 0); };

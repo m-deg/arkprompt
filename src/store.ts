@@ -61,6 +61,10 @@ export class Store {
                 if (!existing.includes(column.split(" ")[0])) this.db.exec(`ALTER TABLE members ADD COLUMN ${column}`);
             }
             this.db.exec("CREATE UNIQUE INDEX IF NOT EXISTS member_emails ON members (email) WHERE active = 1");
+            // Never guess which service an older session used from today's credentials.
+            if (!this.all("PRAGMA table_info(sessions)").some(row => row.name === "provider")) {
+                this.db.exec("ALTER TABLE sessions ADD COLUMN provider TEXT");
+            }
         });
     }
 
@@ -170,11 +174,15 @@ export class Store {
         return this.get("SELECT id FROM members WHERE role = 'owner'") !== undefined;
     }
 
-    public addSession(title: string, memberId: number): number {
+    public addSession(title: string, memberId: number, provider: string | null = null): number {
         return this.insert(
-            "INSERT INTO sessions (title, agent_session_id, member_id, created_at) VALUES (?, ?, ?, ?)",
-            title, randomUUID(), memberId, now()
+            "INSERT INTO sessions (title, agent_session_id, member_id, created_at, provider) VALUES (?, ?, ?, ?, ?)",
+            title, randomUUID(), memberId, now(), provider
         );
+    }
+
+    public sessionProvider(id: number): string | null {
+        return this.get("SELECT provider FROM sessions WHERE id = ?", id)?.provider ?? null;
     }
 
     public session(id: number): Session | null {

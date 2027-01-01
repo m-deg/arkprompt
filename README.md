@@ -62,7 +62,7 @@ example `"--permission-mode", "acceptEdits"`.
 
 - **ArkPrompt is not a sandbox.** An approved prompt runs with your user's rights and can read any file you can. Run
   ArkPrompt as a separate user, or in a container or virtual machine, when you work with people you do not fully trust.
-- Agents receive the API key named in `passEnv`, so an approved prompt could reveal it. ArkPrompt takes the value of
+- With the default local commands, agents receive the API key named in `passEnv`. ArkPrompt takes the value of
   every `passEnv` variable whose name ends in KEY, TOKEN, SECRET or PASSWORD out of what agents print. That stops
   accidents, not a prompt that disguises the key or sends it elsewhere. Use a key with a spending limit.
 - Prompts, and the files an agent reads, go to the provider whose key you use.
@@ -83,9 +83,13 @@ deploy/set-key.sh                      # asks for the agents' Anthropic API key 
 deploy/set-key.sh deepseek             # or for a DeepSeek key: agents then use the models in deploy/deepseek.env
 ```
 
-A session's agent stays with the provider it started with, so its conversation is never sent to another one. After
-changing the provider, start new sessions: in an earlier session new prompts are still checked, by the new provider,
-but do not run.
+The hosted installer keeps the API key outside each agent sandbox. A private Unix socket accepts only model
+messages and token counts for the configured provider. The agent can still spend credit through this socket during
+its run. Use a dedicated key with a spending limit.
+
+Hosted sessions remember their provider from creation. On a provider change, waiting checks and queued runs fail
+without sending the prompt. Start a new session to use the new provider. Sessions from before this update have
+no saved provider and remain available for reading. The default local commands do not use the hosted relay.
 
 An update restarts the app, which stops runs in progress. Nginx must load `/etc/nginx/conf.d/*.project`.
 

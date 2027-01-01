@@ -8,6 +8,7 @@ export const LIMITS = { title: 120, body: 20_000, note: 2_000 } as const;
 const HIDDEN = /[\p{Bidi_Control}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\u2060-\u206F\uFEFF\u{E0000}-\u{E007F}]/u;
 
 export interface Agents {
+    readonly provider?: string | null;
     check(body: string): Promise<CheckResult>;
     run(request: RunRequest): Promise<RunResult>;
 }
@@ -53,7 +54,8 @@ export class Workflow {
     }
 
     public createSession(member: Member, title: unknown): Session {
-        return this.visibleSession(member, this.store.addSession(this.text(title, "title", LIMITS.title).trim(), member.id));
+        const name = this.text(title, "title", LIMITS.title).trim();
+        return this.visibleSession(member, this.store.addSession(name, member.id, this.agents.provider));
     }
 
     public visibleSession(member: Member, id: number): Session {
@@ -81,6 +83,7 @@ export class Workflow {
     public submit(member: Member, sessionId: number, body: unknown): Prompt {
         const text = this.text(body, "prompt", LIMITS.body);
         const session = this.visibleSession(member, sessionId);
+        this.requireProvider(session.id);
         const id = this.store.transaction(() => {
             if (this.visibleSession(member, session.id).done) {
                 throw new UserError(409, "This session is done. Reopen it to continue.");
@@ -100,6 +103,7 @@ export class Workflow {
         this.store.transaction(() => {
             const prompt = this.visiblePrompt(member, promptId);
             if (prompt.author.id !== member.id) throw new UserError(403, "Only the author can revise this prompt.");
+            this.requireProvider(prompt.sessionId);
             this.require(this.store.move(prompt.id, "changes_requested", "checking"));
             this.store.addRevision(prompt.id, prompt.revisions.length + 1, text, member.id);
         });
@@ -122,6 +126,7 @@ export class Workflow {
         const edited = body === undefined ? undefined : this.text(body, "prompt", LIMITS.body);
         this.store.transaction(() => {
             const prompt = this.reviewable(member, promptId, revision);
+            this.requireProvider(prompt.sessionId);
             let approved = prompt.revisions.length;
             if (edited !== undefined && edited !== prompt.revisions[approved - 1].body) {
                 approved += 1;
@@ -190,9 +195,27 @@ export class Workflow {
         }
     }
 
+    private requireProvider(sessionId: number): void {
+        if (this.store.sessionProvider(sessionId) !== (this.agents.provider ?? null)) {
+            throw new UserError(409, "This session has a different or unknown provider. Start a new session.");
+        }
+    }
+
     private async check(promptId: number): Promise<void> {
-        const revision = this.store.prompt(promptId)?.revisions.at(-1);
-        if (!revision) return;
+        const prompt = this.store.prompt(promptId);
+        const revision = prompt?.revisions.at(-1);
+        if (!prompt || !revision) return;
+        // A restart can change providers while this prompt is waiting. Never send it for advice in that case.
+        try {
+            this.requireProvider(prompt.sessionId);
+        } catch (error) {
+            if (!(error instanceof UserError)) throw error;
+            this.store.transaction(() => {
+                this.store.setOutput(promptId, error.message);
+                this.store.move(promptId, "checking", "failed");
+            });
+            return;
+        }
         let result: CheckResult;
         try {
             result = await this.agents.check(revision.body);
@@ -221,6 +244,7 @@ export class Workflow {
             const approved = prompt.revisions.find(revision => revision.number === prompt.approvedRevision);
             const session = this.store.session(prompt.sessionId);
             if (!approved || !session) throw new Error("The approved revision is missing.");
+            this.requireProvider(session.id);
             const resume = this.store.agentStarted(session.id);
             result = await this.agents.run({ agentSessionId: session.agentSessionId, body: approved.body, resume });
             if (result.ok) this.store.markAgentStarted(session.id);

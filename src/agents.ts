@@ -23,6 +23,10 @@ export class CommandAgents implements Agents {
         this.config = config;
     }
 
+    public get provider(): string | null {
+        return this.config.passEnv.includes("ARKPROMPT_PROVIDER") ? process.env.ARKPROMPT_PROVIDER ?? null : null;
+    }
+
     /** Stops every agent and whatever it started, so nothing keeps working after ArkPrompt closes. */
     public stopAll(): void {
         for (const group of this.groups) stopGroup(group);

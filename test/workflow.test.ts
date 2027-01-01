@@ -5,6 +5,7 @@ import type { CheckResult, Member, Role, RunRequest, RunResult } from "../src/ty
 import { Workflow, type Agents } from "../src/workflow.ts";
 
 class FakeAgents implements Agents {
+    public provider: string | null = null;
     public readonly runs: RunRequest[] = [];
     public checkResult: CheckResult | Error = { verdict: "clear", text: "Looks fine." };
     public runResult: RunResult = { ok: true, output: "done" };
@@ -42,6 +43,49 @@ function setup(maxParallelRuns = 2) {
 }
 
 const status = (code: number) => (error: unknown) => (error as { status: number }).status === code;
+
+test("a provider switch refuses revisions and approval without changing the saved prompt", async () => {
+    const { flow, agents, owner, author, store } = setup();
+    agents.provider = "deepseek";
+    const id = flow.submit(author, flow.createSession(author, "Review").id, "draft").id;
+    await flow.idle();
+    agents.provider = "anthropic";
+    assert.throws(() => flow.approve(owner, id, 1, "edit"), status(409));
+    assert.equal(store.prompt(id)?.status, "in_review");
+    agents.provider = "deepseek";
+    flow.requestChanges(owner, id, 1, "revise");
+    agents.provider = "anthropic";
+    assert.throws(() => flow.revise(author, id, "updated"), status(409));
+    assert.equal(store.prompt(id)?.revisions.length, 1);
+    assert.equal(agents.checks, 1);
+    assert.equal(agents.runs.length, 0);
+});
+
+test("a provider switch cannot send a waiting check or approved run to another provider", async () => {
+    const { flow, agents, store, owner } = setup();
+    agents.provider = "deepseek";
+    const first = flow.createSession(owner, "Waiting");
+    const second = flow.createSession(owner, "Approved");
+    const waiting = store.addPrompt(first.id, owner.id, "private draft");
+    const approved = store.addPrompt(second.id, owner.id, "private work");
+    store.move(approved, "checking", "queued");
+    store.setApprovedRevision(approved, 1);
+    const replacement = new FakeAgents();
+    replacement.provider = "anthropic";
+    const restarted = new Workflow(store, replacement, 1);
+    restarted.recover();
+    await restarted.idle();
+    assert.equal(replacement.checks, 0);
+    assert.equal(replacement.runs.length, 0);
+    for (const id of [waiting, approved]) {
+        assert.equal(store.prompt(id)?.status, "failed");
+        assert.match(store.prompt(id)?.output ?? "", /provider/i);
+    }
+    assert.throws(() => restarted.submit(owner, first.id, "follow-up"), status(409));
+    restarted.submit(owner, restarted.createSession(owner, "New").id, "safe");
+    await restarted.idle();
+    assert.equal(replacement.checks, 1);
+});
 
 test("a prompt goes back and forth, then only the approved text runs", async () => {
     const { flow, agents, owner, author } = setup();
